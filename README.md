@@ -1,5 +1,7 @@
 # iMessage AI Bridge
 
+[![CI](https://github.com/Subakuin/imessage-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/Subakuin/imessage-bridge/actions/workflows/ci.yml)
+
 在 macOS 上把 iMessage / SMS 接入本地或云端 AI。项目通过 `imsg rpc` 监听
 Messages.app，完成消息过滤、上下文管理、模型调用与原会话回复，不依赖
 BlueBubbles。
