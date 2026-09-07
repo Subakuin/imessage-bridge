@@ -1,0 +1,34 @@
+{
+  "imsg": {
+    "command": "imsg",
+    "rpc_timeout_ms": 30000,
+    "watch_debounce_ms": 500,
+    "watch_buffer_limit": 256,
+    "reconnect_delay_ms": 5000
+  },
+  "messages": {
+    "target_chat_guid": "",
+    "enable_direct_messages": false,
+    "allowed_direct_users": [],
+    "auto_reply": false,
+    "reply_prefix": "[AI助手]",
+    "plain_text": true
+  },
+  "history": {
+    "max_turns": 12
+  },
+  "model": {
+    "timezone": "Asia/Shanghai",
+    "system_prompt": ""
+  },
+  "prompts": {
+    "routes_path": "prompt-routes.json"
+  },
+  "web_search": {
+    "enabled": false,
+    "engine": "bing",
+    "timeout_ms": 30000,
+    "top_n": 5,
+    "fetch_pages": true
+  }
+}

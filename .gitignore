@@ -1,0 +1,22 @@
+node_modules/
+.env
+.env.*
+!.env.example
+conversations.json
+conversations.json.tmp
+backups/
+.DS_Store
+config/app.json
+config/providers/*.json
+!config/providers/*.example.json
+prompt-routes.json
+
+# 本机生成的输出与调试文件
+*.log
+coverage/
+playwright-report/
+test-results/
+
+# 不随源码分发的第三方二进制与离线安装材料
+installers/
+vendor/

@@ -1,0 +1,21 @@
+{
+  "default_prompt_file": "prompts/default.txt",
+  "routes": [
+    {
+      "name": "private-contact",
+      "senders": [
+        "contact@example.com"
+      ],
+      "is_group_chat": false,
+      "prompt_file": "prompts/personal.txt"
+    },
+    {
+      "name": "example-group",
+      "chat_guids": [
+        "imessage;+;chat1234567890"
+      ],
+      "is_group_chat": true,
+      "prompt_file": "prompts/default.txt"
+    }
+  ]
+}
