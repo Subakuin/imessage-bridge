@@ -4,6 +4,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const {
+  loadProviderConfig,
   loadRuntimeConfig,
   normalizeProfileName
 } = require("../config-loader");
@@ -25,6 +26,14 @@ test("loads the selected provider profile", () => {
   assert.equal(result.profileName, "hermes");
   assert.equal(result.provider.type, "openai-compatible");
   assert.equal(result.provider.model, "hermes-agent");
+});
+
+test("loads an additional provider without reloading app config", () => {
+  const root = createConfigRoot();
+  const result = loadProviderConfig("hermes", { configRoot: root });
+  assert.equal(result.profileName, "hermes");
+  assert.equal(result.provider.model, "hermes-agent");
+  assert.equal(result.app, undefined);
 });
 
 test("rejects traversal in provider profile names", () => {

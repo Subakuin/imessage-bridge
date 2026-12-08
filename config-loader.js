@@ -74,7 +74,38 @@ function loadRuntimeConfig(profileName, options = {}) {
   };
 }
 
+function loadProviderConfig(profileName, options = {}) {
+  const configRoot = path.resolve(
+    options.configRoot || path.join(__dirname, "config")
+  );
+  const normalizedProfileName = normalizeProfileName(profileName);
+  const providerPath = path.join(
+    configRoot,
+    "providers",
+    `${normalizedProfileName}.json`
+  );
+  const provider = readJsonFile(providerPath, "模型配置文件");
+  const providerType = String(provider.type || "").trim().toLowerCase();
+
+  if (!SUPPORTED_PROVIDER_TYPES.has(providerType)) {
+    throw new Error(
+      `模型配置 ${normalizedProfileName} 的 type 无效：${providerType || "<empty>"}`
+    );
+  }
+
+  return {
+    configRoot,
+    profileName: normalizedProfileName,
+    providerPath,
+    provider: {
+      ...provider,
+      type: providerType
+    }
+  };
+}
+
 module.exports = {
+  loadProviderConfig,
   loadRuntimeConfig,
   normalizeProfileName,
   readJsonFile

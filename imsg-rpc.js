@@ -49,6 +49,25 @@ function normalizeImsgMessage(rawMessage) {
   };
 }
 
+function buildRichReplyArgs(target, text, replyToGuid) {
+  const chatGuid = String(target?.chat_guid || "").trim();
+  const replyTo = String(replyToGuid || "").trim();
+
+  if (!chatGuid) throw new Error("原生引用回复需要 chat_guid");
+  if (!replyTo) throw new Error("原生引用回复需要原消息 GUID");
+
+  return [
+    "send-rich",
+    "--chat",
+    chatGuid,
+    "--text",
+    String(text || ""),
+    "--reply-to",
+    replyTo,
+    "--json"
+  ];
+}
+
 class ImsgRpcClient extends EventEmitter {
   constructor(options = {}) {
     super();
@@ -174,6 +193,55 @@ class ImsgRpcClient extends EventEmitter {
     return this.request("send", params);
   }
 
+  async sendThreadedReply(target, text, replyToGuid) {
+    const args = buildRichReplyArgs(target, text, replyToGuid);
+
+    return new Promise((resolve, reject) => {
+      let stdout = "";
+      let stderr = "";
+      let settled = false;
+      const child = spawn(this.command, args, {
+        stdio: ["ignore", "pipe", "pipe"]
+      });
+      const finish = (error, result) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        if (error) reject(error);
+        else resolve(result);
+      };
+      const timeout = setTimeout(() => {
+        finish(new Error("imsg 原生引用回复超时"));
+        child.kill();
+      }, this.requestTimeoutMs);
+
+      child.stdout.setEncoding("utf8");
+      child.stderr.setEncoding("utf8");
+      child.stdout.on("data", (chunk) => { stdout += chunk; });
+      child.stderr.on("data", (chunk) => { stderr += chunk; });
+      child.once("error", (error) => finish(error));
+      child.once("close", (code, signal) => {
+        if (code !== 0) {
+          const details = stderr.trim() || stdout.trim() || `code=${code}`;
+          finish(
+            new Error(
+              `imsg 原生引用回复失败${signal ? `（${signal}）` : ""}：${details}`
+            )
+          );
+          return;
+        }
+
+        const output = stdout.trim();
+        if (!output) return finish(null, { ok: true });
+        try {
+          return finish(null, JSON.parse(output));
+        } catch {
+          return finish(null, { ok: true, raw: output });
+        }
+      });
+    });
+  }
+
   handleLine(line) {
     let payload;
     try {
@@ -261,6 +329,7 @@ class ImsgRpcClient extends EventEmitter {
 }
 
 module.exports = {
+  buildRichReplyArgs,
   ImsgRpcClient,
   ImsgRpcError,
   normalizeImsgMessage

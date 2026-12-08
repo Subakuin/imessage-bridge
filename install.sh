@@ -177,7 +177,7 @@ resolve_source_dir() {
 
   if [[ -n "$script_dir" ]] && \
     [[ -f "$script_dir/package.json" ]] && \
-    grep -q '"name"[[:space:]]*:[[:space:]]*"imessage-ai-bridge"' \
+    grep -Eq '"name"[[:space:]]*:[[:space:]]*"imessage-(ai-)?bridge"' \
       "$script_dir/package.json"; then
     SOURCE_DIR="$script_dir"
     return 0
@@ -198,10 +198,12 @@ resolve_source_dir() {
 }
 
 node_is_supported() {
-  local node_major
+  local node_major node_minor
   command -v node >/dev/null 2>&1 || return 1
   node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || true)"
-  [[ "$node_major" =~ ^[0-9]+$ && "$node_major" -ge 18 ]]
+  node_minor="$(node -p 'process.versions.node.split(".")[1]' 2>/dev/null || true)"
+  [[ "$node_major" =~ ^[0-9]+$ && "$node_minor" =~ ^[0-9]+$ ]] || return 1
+  [[ "$node_major" -gt 22 || ( "$node_major" -eq 22 && "$node_minor" -ge 5 ) ]]
 }
 
 ensure_node() {
@@ -211,13 +213,13 @@ ensure_node() {
   fi
 
   ensure_brew
-  info "Installing Node.js 18+"
+  info "Installing Node.js 22.5+"
   run brew install node
   [[ "$DRY_RUN" -eq 1 ]] && return 0
 
   export PATH="$(brew --prefix node)/bin:$PATH"
   hash -r
-  node_is_supported || die "Node.js 18+ was not found after installation"
+  node_is_supported || die "Node.js 22.5+ was not found after installation"
   command -v npm >/dev/null 2>&1 || die "npm was not found after Node.js installation"
 }
 

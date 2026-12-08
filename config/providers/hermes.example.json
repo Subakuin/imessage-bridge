@@ -9,5 +9,6 @@
   "max_tokens": 4096,
   "timeout_ms": 300000,
   "max_tool_rounds": 3,
-  "tools_enabled": false
+  "tools_enabled": false,
+  "hermes_session_continuity": true
 }

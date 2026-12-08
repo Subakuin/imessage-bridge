@@ -1,6 +1,20 @@
 #!/usr/bin/env node
 const readline = require("readline");
 
+if (process.argv[2] === "send-rich") {
+  const args = process.argv.slice(3);
+  const replyToIndex = args.indexOf("--reply-to");
+  process.stdout.write(
+    `${JSON.stringify({
+      ok: true,
+      id: 102,
+      guid: "FAKE-RICH-SEND",
+      reply_to: replyToIndex >= 0 ? args[replyToIndex + 1] : null
+    })}\n`
+  );
+  process.exit(0);
+}
+
 const lines = readline.createInterface({ input: process.stdin });
 
 function write(payload) {

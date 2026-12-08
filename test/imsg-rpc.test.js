@@ -1,7 +1,31 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
-const { ImsgRpcClient, normalizeImsgMessage } = require("../imsg-rpc");
+const {
+  buildRichReplyArgs,
+  ImsgRpcClient,
+  normalizeImsgMessage
+} = require("../imsg-rpc");
+
+test("builds an imsg send-rich reply command", () => {
+  assert.deepEqual(
+    buildRichReplyArgs(
+      { chat_guid: "iMessage;+;chat123" },
+      "reply",
+      "SOURCE-GUID"
+    ),
+    [
+      "send-rich",
+      "--chat",
+      "iMessage;+;chat123",
+      "--text",
+      "reply",
+      "--reply-to",
+      "SOURCE-GUID",
+      "--json"
+    ]
+  );
+});
 
 test("normalizes an imsg direct message", () => {
   assert.deepEqual(
@@ -67,7 +91,7 @@ test("falls back to a direct participant when sender is empty", () => {
 test("starts RPC, receives a notification and sends a reply", async () => {
   const client = new ImsgRpcClient({
     command: path.join(__dirname, "fixtures", "fake-imsg"),
-    requestTimeoutMs: 2000
+    requestTimeoutMs: 5000
   });
   const notification = new Promise((resolve) => {
     client.once("message", resolve);
@@ -82,5 +106,17 @@ test("starts RPC, receives a notification and sends a reply", async () => {
 
   const sent = await client.sendMessage(message, "reply");
   assert.deepEqual(sent, { ok: true, id: 101, guid: "FAKE-SEND" });
+
+  const threaded = await client.sendThreadedReply(
+    { ...message, chat_guid: "iMessage;+;chat123" },
+    "threaded reply",
+    "SOURCE-GUID"
+  );
+  assert.deepEqual(threaded, {
+    ok: true,
+    id: 102,
+    guid: "FAKE-RICH-SEND",
+    reply_to: "SOURCE-GUID"
+  });
   await client.stop();
 });

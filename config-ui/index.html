@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>iMessage Bridge Settings</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+
+        <h1>iMessage Bridge</h1>
+      </div>
+      <div class="top-actions">
+        <div class="lang-toggle" role="group" aria-label="Language"><button type="button" data-lang="en" aria-pressed="true">EN</button><button type="button" data-lang="zh" aria-pressed="false">中文</button></div>
+        <label class="inline-toggle developer-toggle" title="Show advanced options such as raw IDs, templates and JSON"><input id="developer-mode" type="checkbox">Developer mode</label>
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="save-state">No changes</span>
+        <button class="primary" id="save-button" hidden>Save</button>
+        <label class="inline-toggle bridge-toggle" title="Turn the Bridge background service on or off"><input id="bridge-switch" type="checkbox" role="switch" disabled><span id="bridge-switch-label">Bridge</span></label>
+      </div>
+    </header>
+
+    <main class="shell">
+      <nav class="tabs" aria-label="Settings sections">
+        <button class="tab active" data-panel="overview">Overview</button>
+        <button class="tab" data-panel="messages">Messages &amp; users</button>
+        <button class="tab" data-panel="groups">Groups &amp; triggers</button>
+        <button class="tab" data-panel="forwarding">Forwarding</button>
+        <button class="tab" data-panel="model">Model</button>
+        <button class="tab" data-panel="prompts">Prompts</button>
+        <button class="tab" data-panel="advanced" data-developer>Developer settings</button>
+        <button class="tab" data-panel="logs">Logs</button>
+      </nav>
+
+      <section id="loading" class="card loading">Loading local settings…</section>
+
+      <div id="workspace" hidden>
+        <section class="panel active" data-panel="overview">
+          <div class="page-heading"><h2>Overview</h2><p>Whether the Bridge is running and what your current settings do. Nothing on this page changes a setting.</p></div>
+
+          <article class="card overview-status" id="overview-status-card" data-state="loading">
+            <div class="overview-service-main"><span class="overview-signal" aria-hidden="true"></span><div><h2 id="overview-service-title">Checking Bridge…</h2><p id="service-status" role="status" aria-live="polite">Reading background service status…</p><p id="overview-process" data-developer></p></div></div>
+            <div class="overview-service-actions"><span id="overview-service-badge" class="state-badge">Loading</span><div class="button-group"><button class="secondary" id="refresh-status">Refresh status</button><button class="secondary" data-go="logs">View logs</button></div><span id="overview-status-time" class="overview-meta"></span></div>
+          </article>
+
+          <div id="overview-attention" class="overview-attention" hidden><h2>Needs attention</h2><div id="overview-attention-items"></div></div>
+
+          <div class="overview-section-heading"><h2>Settings summary</h2><span class="state-badge" id="overview-config-state">Saved</span></div>
+          <div class="overview-config-grid">
+            <article class="card overview-metric"><h3 id="overview-model-label">AI service</h3><strong id="metric-profile" class="overview-value">—</strong><p class="overview-model-id">Model ID: <span id="metric-model">—</span></p><span id="overview-model-routing" class="overview-meta"></span><button class="overview-link" data-go="model">Model settings <span aria-hidden="true">→</span></button></article>
+            <article class="card overview-metric"><h3>AI auto-reply</h3><strong id="metric-auto-reply" class="overview-value">—</strong><p id="overview-ai-effect" class="overview-card-note">—</p><button class="overview-link" data-go="messages">Reply settings <span aria-hidden="true">→</span></button></article>
+            <article class="card overview-metric"><h3>Group forwarding</h3><strong id="metric-forwarding" class="overview-value">—</strong><p id="metric-forwarding-count" class="overview-card-note">—</p><button class="overview-link" data-go="forwarding">Forwarding settings <span aria-hidden="true">→</span></button></article>
+          </div>
+          <p class="overview-config-note">This summary reflects the settings on this page. Saving restarts a running Bridge so changes take effect. A running process doesn’t guarantee Messages or the model API is connected.</p>
+
+          <div class="overview-detail-grid">
+            <article class="card overview-detail"><div class="section-heading"><h2>Receiving &amp; triggers</h2><button class="overview-link" data-go="groups">Manage groups <span aria-hidden="true">→</span></button></div><dl class="overview-facts"><div><dt>AI reply groups</dt><dd id="overview-group-scope">—</dd></div><div><dt>Default trigger</dt><dd id="overview-trigger">—</dd></div><div><dt>Direct messages</dt><dd id="overview-direct">—</dd></div><div data-developer><dt>Local history</dt><dd><span id="metric-history">—</span> turns</dd></div></dl><p id="overview-group-names" class="overview-meta"></p></article>
+            <article class="card overview-detail"><div class="section-heading"><h2>Forwarding rules</h2><span id="overview-forward-effect" class="state-badge">—</span></div><div id="overview-forward-list" class="overview-forward-list"></div><button class="overview-link" data-go="forwarding">Manage forwarding rules <span aria-hidden="true">→</span></button></article>
+          </div>
+        </section>
+
+        <section class="panel" data-panel="messages">
+          <div class="page-heading"><h2>Messages &amp; users</h2><p>How the AI replies, and who may message it one-to-one.</p></div>
+
+          <article class="card form-card">
+            <div class="section-heading"><div><h2>Reply behavior</h2><p>Applies to every chat the AI answers.</p></div></div>
+            <div class="form-grid">
+              <label>Reply prefix<input id="reply-prefix" type="text"><small>Added to the start of every AI reply, so people (and the Bridge itself) can tell AI replies from yours. Blank adds nothing.</small></label>
+              <label data-developer>Merge window for back-to-back messages (ms)<input id="merge-window" type="number" min="100" max="10000"><small>Messages that arrive within this time are answered together as one. Default 1500.</small></label>
+              <label data-developer>Local history turns<input id="history-turns" type="number" min="1" max="1000"><small>How many recent question-and-answer rounds each chat keeps as context.</small></label>
+              <label>Model time zone<select id="model-timezone" aria-describedby="timezone-help"></select><small id="timezone-help">Tells the model the current date and time. Choose your region; daylight saving time is handled automatically.</small></label>
+            </div>
+            <div class="switch-grid">
+              <label class="switch-row"><span><strong>Auto-reply</strong><small>On: answers are sent back to the chat. Off: answers are only written to the log, which is useful for testing.</small></span><input id="auto-reply" type="checkbox"></label>
+              <label class="switch-row"><span><strong>Allow direct messages</strong><small>Let people message the AI one-to-one. If the allowlist below has entries, only those people get replies.</small></span><input id="enable-direct" type="checkbox"></label>
+              <label class="switch-row"><span><strong>Include my messages</strong><small>Messages you send yourself are added as context for the next AI reply. They never trigger a reply.</small></span><input id="include-own" type="checkbox"></label>
+              <label class="switch-row"><span><strong>Interrupt on new message</strong><small>If a new message arrives while the AI is still answering, it stops and answers both together.</small></span><input id="interrupt" type="checkbox"></label>
+              <label class="switch-row"><span><strong>Plain-text cleanup</strong><small>Removes Markdown symbols so replies read cleanly in iMessage. Turn off to keep code indentation and formatting.</small></span><input id="plain-text" type="checkbox"></label>
+              <label class="switch-row"><span><strong>Native threaded replies</strong><small>In group chats, reply under the message that asked. Needs SIP off and “imsg launch”; otherwise a normal message is sent.</small></span><input id="native-reply" type="checkbox"></label>
+            </div>
+          </article>
+          <article class="card">
+            <div class="section-heading"><div><h2>Direct message allowlist</h2><p>Phone numbers or emails that may message the AI directly. With “Allow direct messages” on and this list empty, anyone can.</p></div><button class="secondary" id="add-user">Add user</button></div>
+            <div class="table-wrap"><table><thead><tr><th>Account / phone</th><th></th></tr></thead><tbody id="users-body"></tbody></table></div>
+          </article>
+        </section>
+
+        <section class="panel" data-panel="groups">
+          <div class="page-heading"><h2>Groups &amp; triggers</h2><p>Which group chats the AI answers in, and which words wake it up.</p></div>
+
+          <article class="card"><h2>Which groups &amp; default trigger</h2><p class="hint">Tick the group chats where the AI may reply. Other groups are ignored, even when someone uses a trigger word.</p>
+            <div class="section-heading"><label class="inline-toggle"><input type="checkbox" id="target-all">Allow all group chats</label><button class="secondary" id="refresh-targets">Refresh group chats</button></div>
+            <p class="hint" id="target-load-status" role="status">Looking up Messages group chats…</p>
+            <input id="target-search" type="search" placeholder="Search group names and tick the ones AI should reply in" aria-label="Search AI reply groups">
+            <div id="target-groups" class="target-groups"></div>
+            <p class="hint" id="target-selection-summary">0 selected</p>
+            <div class="form-grid"><label>Default keywords (comma-separated)<input id="default-keywords"><small>Words that wake the AI in a group chat, e.g. @AI. Used by every group without its own rule below.</small></label></div><div class="switch-grid"><label class="switch-row"><span><strong>Require a keyword by default</strong><small>On: the AI replies only to messages containing a keyword. Off: it replies to every message in the ticked groups.</small></span><input type="checkbox" id="default-enabled"></label><label class="switch-row"><span><strong>Case-sensitive</strong><small>Off (recommended): @ai, @Ai and @AI all work. On: capital and small letters must match exactly.</small></span><input type="checkbox" id="default-case"></label><label class="switch-row"><span><strong>Remove keyword before sending to the model</strong><small>The keyword is cut out of the message, so the model sees only the question.</small></span><input type="checkbox" id="default-strip"></label></div>
+          </article>
+          <article class="card">
+            <div class="section-heading"><div><h2>Group chat directory</h2><p>Loads your group chats from Messages so you can pick them by name.</p></div><div class="button-group"><button class="secondary" id="query-applescript">Load from Messages</button><button class="secondary" id="refresh-chats">Try another method</button></div></div>
+            <p class="hint">The first time, you may need to allow access to Messages. If the list is incomplete, click “Try another method”.</p><p class="hint" id="chat-source" data-developer>AppleScript may ask for Messages automation permission the first time. Some macOS versions don’t expose every conversation; use the database lookup then.</p>
+            <div class="chat-toolbar"><input id="chat-search" type="search" placeholder="Search group names or members"><span id="chat-count">Not loaded</span></div>
+            <div id="chat-list" class="chat-list"><p class="empty">Click “Refresh group chats” to load.</p></div>
+          </article>
+          <article class="card">
+            <div class="section-heading"><div><h2>Group trigger rules</h2><p>Give particular groups their own keywords. Rules are checked from top to bottom and the first match wins. “On” means a keyword is required; off means that group gets a reply to every message. Groups must still be ticked above.</p></div><button class="secondary" id="add-trigger">Add rule</button></div>
+            <div class="table-wrap"><table class="rules-table"><thead><tr><th>Name</th><th>Group chats</th><th>Keywords</th><th>On</th><th></th></tr></thead><tbody id="triggers-body"></tbody></table></div>
+          </article>
+        </section>
+
+        <section class="panel" data-panel="forwarding">
+          <div class="page-heading"><h2>Forwarding</h2><p>Copy new messages from some group chats into others automatically. This works separately from AI replies.</p></div>
+
+          <article class="card">
+            <div class="section-heading"><div><h2>Group forwarding</h2><p id="forwarding-state" role="status">When off, none of the rules below send anything.</p></div><label class="inline-toggle">Forwarding on <input id="forwarding-enabled" type="checkbox"></label></div>
+            <div class="forward-toolbar"><p id="forward-chat-status" class="hint" role="status">Loading group chats…</p><button class="secondary" id="refresh-forward-chats">Refresh group chats</button></div>
+            <div id="forwarding-body" class="forward-routes"></div>
+            <button class="secondary add-row" id="add-forwarding">＋ Add forwarding rule</button>
+            <p class="hint">Each rule copies every new message from its source groups to its destination groups; no @AI is needed. Messages the Bridge sends are never forwarded again, which prevents loops. When you’re done, click “Save” at the top; a running Bridge restarts to apply it.</p>
+          </article>
+          <article class="card">
+            <h2>What recipients will see</h2>
+            <p class="hint">Preview based on the first rule. Nothing is sent.</p><pre id="forwarding-preview" class="forward-preview"></pre>
+            <label class="wide-label" data-developer>Default forwarding template<textarea id="forwarding-template" rows="4"></textarea><small>Variables: {source_group} group name, {sender} sender, {message} message, {source_chat_guid} group ID. Each rule can override this template.</small></label>
+          </article>
+        </section>
+
+        <section class="panel" data-panel="model">
+          <div class="page-heading"><h2>Model</h2><p>Which AI service writes the answers, and how the Bridge connects to it.</p></div>
+
+          <article class="card form-card">
+            <div class="section-heading"><div><h2>Connection</h2><p data-developer>Config file: <span id="provider-profile"></span></p></div></div>
+            <div class="form-grid">
+              <label>AI service<select id="profile-select"></select><small>The saved connection that answers messages. Each service has its own address and key.</small></label>
+              <label data-developer>Type<input id="provider-type" type="text" readonly><small>Connection type from the config file. Read-only.</small></label>
+              <label data-developer>Display name<input id="provider-label" type="text"><small>The name shown in this page’s lists. It doesn’t rename the config file.</small></label>
+              <label>Model ID<input id="provider-model" type="text"><small>The exact model name sent to the service, e.g. gpt-4o or qwen2.5:14b.</small></label>
+              <label class="span-two">API address (locked)<input id="provider-base-url" type="text" readonly aria-describedby="provider-url-help"><small id="provider-url-help">Can’t be changed here. To change it, run the command-line setup wizard.</small></label>
+              <label data-developer>Max output tokens<input id="provider-max-tokens" type="number" min="1"><small>Upper limit on the length of one answer. Blank uses the service default.</small></label>
+              <label data-developer>Timeout (ms)<input id="provider-timeout" type="number" min="1000"><small>How long to wait for an answer before giving up.</small></label>
+              <label data-developer>Temperature<input id="provider-temperature" type="number" min="0" max="2" step="0.1"><small>0 gives focused, repeatable answers; higher values give more varied ones. Blank uses the service default.</small></label>
+            </div>
+            <div class="switch-grid">
+              <label class="switch-row"><span><strong>Hermes session continuity</strong><small>Each iMessage conversation keeps its own Hermes session, so Hermes remembers earlier turns.</small></span><input id="hermes-continuity" type="checkbox"></label>
+              <label class="switch-row" data-developer><span><strong>Bridge tool calls</strong><small>Lets the model call the Bridge’s own tools, such as web search. Usually off with Hermes, which has its own tools.</small></span><input id="provider-tools" type="checkbox"></label>
+              <label class="switch-row"><span><strong>Local web search</strong><small>The model can search the web through a browser on this Mac. Turn off when there is no internet.</small></span><input id="web-search" type="checkbox"></label>
+            </div>
+            <p class="security-note">API keys are never shown on this page; the current key is kept when you save.</p>
+            <label class="wide-label">Replace API key (blank keeps the current one)<input id="new-api-key" type="password" autocomplete="new-password" placeholder="Enter a new key"></label>
+          </article>
+          <article class="card" data-developer>
+            <div class="section-heading"><div><h2>Switch models by message content</h2><p>Optional, off by default. Simple chat, complex questions and technical questions each use their own service; on failure, the fallback order is tried.</p></div><label class="inline-toggle"><input id="model-routing-enabled" type="checkbox">Model routing on</label></div>
+            <div class="form-grid">
+              <label>Simple chat uses<select id="route-local-provider"></select></label>
+              <label>Complex non-technical questions use<select id="route-nvidia-provider"></select></label>
+              <label>Code &amp; technical questions use<select id="route-openai-provider"></select></label>
+              <label>Ordinary messages go to<select id="route-default"><option value="local">Simple chat service</option><option value="nvidia">Complex questions service</option><option value="openai">Technical questions service</option></select></label>
+            </div>
+            <p class="hint">Each service must be a configured OpenAI-compatible API, and can point to different Hermes workers. Default fallback order: simple chat → complex questions → technical questions. Use /local, /nvidia or /openai to pick one manually; follow-ups stay on the recent service. Custom fallback order and prefixes can be edited in model.routing in the full config.</p>
+          </article>
+        </section>
+
+        <section class="panel" data-panel="prompts">
+          <div class="page-heading"><h2>Prompts</h2><p>The instructions the AI follows. Set a default, then add rules for particular groups or people.</p></div>
+          <article class="card">
+            <div class="section-heading"><div><h2>Default prompt</h2><p>Used when no custom rule matches. This only sets answer instructions; it doesn’t change which chats are handled or the @AI trigger.</p></div><span class="state-badge" id="prompt-default-summary"></span></div>
+            <label class="wide-label">Source<select id="prompt-default-source"><option value="text">Write it here</option><option value="file">Use a prompt file</option><option value="base">Use Bridge default</option></select></label>
+            <label id="prompt-default-text-wrap">Default instructions<textarea id="default-prompt-text" rows="6" placeholder="e.g. Answer concisely; say so when unsure; keep indentation in code."></textarea></label>
+            <div id="prompt-default-file-wrap" hidden><label>Prompt file<select id="prompt-default-file"></select></label><div class="button-group add-row"><button class="secondary" id="prompt-default-open-file">View / edit this file</button></div><p class="hint">Uses the whole file; it isn’t combined with any other default prompt.</p></div>
+            <label id="prompt-base-wrap" hidden>Bridge default instructions<textarea id="system-prompt" rows="5" placeholder="Blank uses the built-in iMessage assistant prompt"></textarea><small>Only used with “Use Bridge default”; it isn’t combined with a file or text written here.</small></label>
+          </article>
+          <article class="card" id="prompt-library-card">
+            <div class="section-heading"><div><h2>Prompt library</h2><p>Save reusable instructions, then apply one to particular people or group chats. Applying adds or updates a custom rule; “Apply and save” makes it take effect.</p></div><button class="secondary" id="new-library-prompt">New prompt</button></div>
+            <form id="library-form" class="library-form" hidden>
+              <input type="hidden" id="library-id">
+              <label>Name<input id="library-name" maxlength="60" placeholder="e.g. Concise replies"></label>
+              <label class="span-two">Instructions<textarea id="library-text" rows="5" placeholder="e.g. Answer in under three sentences. Say so when unsure."></textarea></label>
+              <div class="button-group span-two"><button type="submit" class="primary" id="library-save">Save prompt</button><button type="button" class="secondary" id="library-cancel">Cancel</button></div>
+            </form>
+            <div id="library-list" class="library-list"></div>
+            <div id="library-apply" class="library-apply" hidden>
+              <h3 id="library-apply-title"></h3>
+              <p class="hint">An existing rule for the same group chat or sender is updated; otherwise a new rule is added at the bottom. Rules are checked top to bottom, so move a rule up if a broader one above it matches first.</p>
+              <p class="picker-label">Group chats</p>
+              <input type="search" id="library-apply-search" placeholder="Search by group name…" aria-label="Search group chats">
+              <div id="library-apply-groups" class="library-apply-groups"></div>
+              <label>Direct message senders<textarea id="library-apply-senders" rows="2" placeholder="Phone numbers or emails, separated by commas"></textarea></label>
+              <div class="button-group"><button class="primary" id="library-apply-run">Apply and save</button><button class="secondary" id="library-apply-cancel">Cancel</button></div>
+              <p class="hint" id="library-apply-state" aria-live="polite"></p>
+            </div>
+          </article>
+          <article class="card">
+            <div class="section-heading"><div><h2>Custom rules</h2><p>Checked from top to bottom; the first match replaces the default prompt (they aren’t combined). Within a rule, the group chat, sender and message type must all match.</p></div><button class="secondary" id="add-prompt-rule">Add custom rule</button></div>
+            <div id="prompt-rules" class="forward-routes"></div>
+          </article>
+          <article class="card">
+            <div class="section-heading"><div><h2>Check which prompt someone gets</h2><p>Uses the settings on this page and the saved prompt files. It doesn’t call the model, send messages or save anything.</p></div><button class="secondary" id="preview-prompt">Check match</button></div>
+            <div class="form-grid"><label>Message type<select id="prompt-preview-type"><option value="group">Group chat</option><option value="direct">Direct message</option></select></label><label>Sender<input id="prompt-preview-sender" placeholder="Phone number or email; optional"></label><label id="prompt-preview-chat-wrap" class="span-two">Group chat<select id="prompt-preview-chat"></select></label></div>
+            <div id="prompt-preview-result" class="prompt-result" hidden aria-live="polite"><strong id="prompt-preview-title"></strong><p id="prompt-preview-source" class="hint"></p><p id="prompt-preview-warning" class="hint"></p><pre id="prompt-preview-content" class="forward-preview"></pre></div>
+            <p class="hint">This only checks prompt selection, not whether a message triggers the AI. Hermes or the model service may apply its own system settings.</p>
+          </article>
+          <article class="card">
+            <details id="prompt-file-editor"><summary>File contents (view / edit prompt files)</summary><p class="hint">Several rules can share a file. Save the file separately (a running Bridge restarts to apply it); “Save” at the top doesn’t save this text.</p><div class="section-heading"><label>File<select id="prompt-file-select"><option value="">Choose a file in the prompts folder…</option></select></label><button class="secondary" id="save-prompt-file">Save file</button></div><label>Text<textarea id="prompt-file-text" rows="10" spellcheck="false"></textarea></label><p class="hint" id="prompt-file-state">No file selected.</p></details>
+          </article>
+          <article class="card" data-developer><div class="section-heading"><div><h2>Raw prompt config</h2><p>For advanced edits only. Apply to update the form above, then click “Save” at the top.</p></div><button class="secondary" id="apply-prompt-json">Apply prompt JSON</button></div><label>Prompt routes JSON<textarea id="prompt-json" class="code" spellcheck="false"></textarea></label></article>
+        </section>
+
+        <section class="panel" data-panel="advanced" data-developer>
+          <div class="page-heading"><h2>Advanced settings</h2><p>Low-level options and the raw config files. Change these only if you know what they do.</p></div>
+
+          <article class="card"><h2>Connection, search &amp; debugging</h2><div id="runtime-fields" class="runtime-sections"></div></article>
+          <article class="card">
+            <div class="section-heading"><div><h2>Full config</h2><p>After editing, click “Apply JSON”, then save.</p></div><button class="secondary" id="apply-json">Apply JSON</button></div>
+            <div class="json-grid">
+              <label>config/app.json<textarea id="app-json" class="code" spellcheck="false"></textarea></label>
+              <label>Current model config<textarea id="provider-json" class="code" spellcheck="false"></textarea></label>
+            </div>
+          </article>
+        </section>
+        <section class="panel" data-panel="logs">
+          <div class="page-heading"><h2>Logs</h2><p>What the Bridge has been doing. Look here first when replies or forwarding don’t work.</p></div>
+          <article class="card">
+            <div class="section-heading"><div><h2>Log viewer</h2><p id="logs-path">Reading log path…</p></div><button class="secondary" id="refresh-logs">Refresh now</button></div>
+            <div class="form-grid logs-controls">
+              <label>Log<select id="log-source"><option value="stdout">Output · bridge.log</option><option value="stderr">Errors · bridge.error.log</option></select></label>
+              <label>Show<select id="log-lines"><option value="100">Last 100 lines</option><option value="300" selected>Last 300 lines</option><option value="1000">Last 1000 lines</option></select></label>
+              <label class="span-two">Filter<input id="log-filter" type="search" placeholder="e.g. Hermes, failed, timeout" autocomplete="off"></label>
+            </div>
+            <div class="logs-toolbar"><label class="inline-toggle"><input id="log-auto-refresh" type="checkbox" checked>Auto-refresh (every 2 s)</label><label class="inline-toggle"><input id="log-follow" type="checkbox" checked>Follow latest</label><span id="logs-count">0 lines</span></div>
+            <p id="logs-status" class="hint" role="status" aria-live="polite">Logs load when you open this page.</p>
+            <pre class="log-console" id="log-console" tabindex="0" aria-label="Bridge log contents"><code id="log-output">Waiting for logs…</code></pre>
+            <p class="hint">Shows the background service logs; output from Bridge run directly in a terminal doesn’t appear here. Keys are masked and log files are never changed.</p>
+          </article>
+        </section>
+      </div>
+    </main>
+
+    <datalist id="chat-options"></datalist>
+    <footer class="footer">Local settings · 127.0.0.1 <span>Backed up on save · A running Bridge restarts to apply changes</span></footer>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <script src="/i18n.js"></script>
+    <script src="/prompt-library-core.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>

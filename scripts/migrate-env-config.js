@@ -53,10 +53,14 @@ if (fs.existsSync(envPath) && !fs.existsSync(backupPath)) {
   fs.chmodSync(backupPath, 0o600);
 }
 
+const bundledImsg = path.join(root, "vendor", "imsg", "imsg");
 const configuredImsg = stringValue("IMSG_COMMAND", "");
 const appConfig = {
   imsg: {
-    command: configuredImsg || "imsg",
+    command:
+      configuredImsg === "imsg" && fs.existsSync(bundledImsg)
+        ? "./vendor/imsg/imsg"
+        : configuredImsg || "./vendor/imsg/imsg",
     rpc_timeout_ms: numberValue("IMSG_RPC_TIMEOUT_MS", 30000),
     watch_debounce_ms: numberValue("IMSG_WATCH_DEBOUNCE_MS", 500),
     watch_buffer_limit: numberValue("IMSG_WATCH_BUFFER_LIMIT", 256),
@@ -71,7 +75,28 @@ const appConfig = {
       .filter(Boolean),
     auto_reply: booleanValue("AUTO_REPLY", false),
     reply_prefix: stringValue("REPLY_PREFIX", "[AI助手]"),
-    plain_text: booleanValue("IMESSAGE_PLAIN_TEXT", true)
+    plain_text: booleanValue("IMESSAGE_PLAIN_TEXT", true),
+    include_own_messages: true,
+    interrupt_on_new_message: true,
+    merge_window_ms: 1500,
+    native_group_reply: {
+      enabled: false,
+      fallback_to_plain_message: true
+    },
+    trigger: {
+      default: {
+        enabled: true,
+        keywords: ["@AI"],
+        case_sensitive: false,
+        strip_keyword: true
+      },
+      routes: []
+    }
+  },
+  forwarding: {
+    enabled: false,
+    template: "[转发自 {source_group}]\n发送者：{sender}\n消息：{message}",
+    routes: []
   },
   history: {
     max_turns: numberValue("MAX_HISTORY_TURNS", 12)
@@ -85,6 +110,10 @@ const appConfig = {
   },
   prompts: {
     routes_path: stringValue("PROMPT_ROUTES_PATH", "prompt-routes.json")
+  },
+  debug_database: {
+    enabled: true,
+    path: "data/debug.sqlite3"
   },
   web_search: {
     enabled: booleanValue("WEB_SEARCH_ENABLED", false),

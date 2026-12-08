@@ -1,4 +1,8 @@
 node_modules/
+runtime/
+browsers/
+dist/
+data/
 .env
 .env.*
 !.env.example
@@ -10,6 +14,20 @@ config/app.json
 config/providers/*.json
 !config/providers/*.example.json
 prompt-routes.json
+prompt-library.json
+prompt-routes.json.*
+prompts/*
+!prompts/default.txt
+!prompts/personal.txt
+*.bak
+*.bak-*
+*.tmp
+*.setup-backup-*
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
 
 # 本机生成的输出与调试文件
 *.log

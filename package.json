@@ -1,24 +1,35 @@
 {
-  "name": "imessage-ai-bridge",
+  "name": "imessage-bridge",
   "version": "1.0.0",
-  "description": "macOS iMessage bridge for Ollama and cloud AI providers",
-  "private": true,
+  "description": "Bridge iMessage conversations to Hermes and other AI backends",
   "main": "bridge.js",
+  "bin": {
+    "imessage-hermes-bridge": "scripts/service-manager.js"
+  },
   "scripts": {
     "start": "node bridge.js",
-    "config:check": "node bridge.js --check-config",
+    "setup": "node scripts/setup.js",
     "hermes:setup": "node scripts/setup-hermes.js",
+    "pack:offline": "node scripts/build-offline.js",
+    "pack:hermes": "node scripts/build-hermes-kit.js",
+    "config:ui": "node scripts/config-ui.js",
+    "config:ui:stop": "node scripts/stop-config-ui.js",
+    "chats:applescript": "/usr/bin/osascript scripts/list-message-chats.applescript",
+    "config:check": "node bridge.js --check-config",
     "migrate:config": "node scripts/migrate-env-config.js",
-    "check": "node --check config-loader.js && node --check scripts/migrate-env-config.js && node --check scripts/setup-hermes.js && node --check local-web-search.js && node --check imessage-format.js && node --check imsg-rpc.js && node --check bridge.js",
-    "test": "npm run check && node --test test/*.test.js"
+    "check": "node --check config-loader.js && node --check setup-wizard.js && node --check chat-directory.js && node --check scripts/setup.js && node --check model-routing.js && node --check prompt-routing.js && node --check background-start.js && node --check scripts/start-background.js && node --check scripts/schedule-terminal-close.js && node --check scripts/migrate-env-config.js && node --check scripts/debug-db.js && node --check scripts/service-manager.js && node --check scripts/config-ui.js && node --check scripts/build-hermes-kit.js && node --check hermes/mcp/server.js && node --check config-ui/app.js && node --check config-ui/i18n.js && node --check config-ui/prompt-library-core.js && node --check debug-store.js && node --check message-forwarding.js && node --check message-trigger.js && node --check local-web-search.js && node --check imessage-format.js && node --check imsg-rpc.js && node --check message-batching.js && node --check openai-sse.js && node --check bridge.js",
+    "test": "npm run check && node --test test/*.test.js",
+    "test:ui": "node --test test/config-ui-browser.js",
+    "debug:senders": "node scripts/debug-db.js senders",
+    "debug:show": "node scripts/debug-db.js show",
+    "service:install": "node scripts/service-manager.js install",
+    "service:uninstall": "node scripts/service-manager.js uninstall",
+    "service:start": "node scripts/service-manager.js start",
+    "service:stop": "node scripts/service-manager.js stop",
+    "service:restart": "node scripts/service-manager.js restart",
+    "service:status": "node scripts/service-manager.js status"
   },
-  "keywords": [
-    "imessage",
-    "macos",
-    "ollama",
-    "hermes-agent",
-    "ai"
-  ],
+  "keywords": [],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Subakuin/imessage-bridge.git"
@@ -27,11 +38,12 @@
     "url": "https://github.com/Subakuin/imessage-bridge/issues"
   },
   "homepage": "https://github.com/Subakuin/imessage-bridge#readme",
-  "engines": {
-    "node": ">=18"
-  },
+  "author": "",
   "license": "ISC",
   "type": "commonjs",
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "dependencies": {
     "dotenv": "^17.4.2",
     "playwright": "^1.61.1"

@@ -1,0 +1,31 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { initialize } = require('../scripts/offline-bootstrap');
+
+test('offline initialization restricts scope and preserves existing configuration on rerun', (context) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-bootstrap-test-'));
+  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(directory, 'config/providers'), { recursive: true });
+  fs.copyFileSync(path.join(__dirname, '../config/app.example.json'), path.join(directory, 'config/app.example.json'));
+  fs.writeFileSync(path.join(directory, 'config/providers/hermes.example.json'), JSON.stringify({ type: 'openai-compatible', model: 'hermes-agent', api_key: '' }));
+  initialize(directory);
+  const configPath = path.join(directory, 'config/app.json');
+  const app = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  assert.equal(app.messages.auto_reply, false);
+  assert.equal(app.messages.group_scope, 'selected');
+  assert.deepEqual(app.messages.target_chat_guids, []);
+  assert.equal(app.web_search.enabled, false);
+  assert.equal(fs.statSync(configPath).mode & 0o777, 0o600);
+  const providerPath = path.join(directory, 'config/providers/hermes.json');
+  fs.writeFileSync(providerPath, '{"api_key":"keep-this"}');
+  fs.writeFileSync(path.join(directory, '.env'), 'AI_PROVIDER=custom-provider\n');
+  app.history.max_turns = 3;
+  fs.writeFileSync(configPath, JSON.stringify(app));
+  initialize(directory);
+  assert.equal(JSON.parse(fs.readFileSync(providerPath)).api_key, 'keep-this');
+  assert.equal(JSON.parse(fs.readFileSync(configPath)).history.max_turns, 3);
+  assert.equal(fs.readFileSync(path.join(directory, '.env'), 'utf8'), 'AI_PROVIDER=custom-provider\n');
+});

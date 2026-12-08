@@ -2,10 +2,27 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const dotenv = require("dotenv");
-const { searchWeb } = require("./local-web-search");
+const { closeBrowser, searchWeb } = require("./local-web-search");
 const { formatForIMessage } = require("./imessage-format");
 const { ImsgRpcClient } = require("./imsg-rpc");
-const { loadRuntimeConfig } = require("./config-loader");
+const { loadProviderConfig, loadRuntimeConfig } = require("./config-loader");
+const { createModelRouter } = require("./model-routing");
+const { BUILTIN_SYSTEM_PROMPT, createPromptRouter } = require("./prompt-routing");
+const {
+  isBridgeGeneratedMessage,
+  mergeConversationMessages
+} = require("./message-batching");
+const { parseChatCompletionsSse } = require("./openai-sse");
+const {
+  createForwardingRouter,
+  renderForwardedMessage
+} = require("./message-forwarding");
+const {
+  createTriggerRouter,
+  findTriggerKeyword,
+  stripTriggerKeywords
+} = require("./message-trigger");
+const { DebugStore } = require("./debug-store");
 
 const envPath = path.resolve(__dirname, ".env");
 const envResult = dotenv.config({ path: envPath });
@@ -39,8 +56,13 @@ const IMSG_CONFIG = APP_CONFIG.imsg || {};
 const MESSAGE_CONFIG = APP_CONFIG.messages || {};
 const HISTORY_CONFIG = APP_CONFIG.history || {};
 const MODEL_CONFIG = APP_CONFIG.model || {};
+const MODEL_ROUTING_CONFIG = MODEL_CONFIG.routing || {};
 const PROMPTS_CONFIG = APP_CONFIG.prompts || {};
 const WEB_SEARCH_CONFIG = APP_CONFIG.web_search || {};
+const DEBUG_DATABASE_CONFIG = APP_CONFIG.debug_database || {};
+const FORWARDING_CONFIG = APP_CONFIG.forwarding || {};
+const LOGGING_CONFIG = APP_CONFIG.logging || {};
+const VERBOSE_LOGS = configBoolean(LOGGING_CONFIG.verbose, false);
 
 const BUNDLED_IMSG_COMMAND = path.resolve(__dirname, "vendor", "imsg", "imsg");
 const configuredImsgCommand = String(IMSG_CONFIG.command || "").trim();
@@ -63,7 +85,7 @@ const IMSG_RECONNECT_DELAY_MS = Math.max(
   1000,
   configNumber(IMSG_CONFIG.reconnect_delay_ms, 5000, 1000, 600000)
 );
-const TARGET_CHAT_GUID = String(MESSAGE_CONFIG.target_chat_guid || "");
+const GROUP_SCOPE = require("./message-scope").createGroupScope(MESSAGE_CONFIG);
 
 const ENABLE_DIRECT_MESSAGES = configBoolean(
   MESSAGE_CONFIG.enable_direct_messages,
@@ -124,6 +146,67 @@ const OPENAI_COMPAT_TOOLS_ENABLED = configBoolean(
   PROVIDER_CONFIG.tools_enabled,
   false
 );
+const HERMES_SESSION_CONTINUITY = configBoolean(
+  PROVIDER_CONFIG.hermes_session_continuity,
+  SELECTED_PROVIDER === "hermes"
+);
+
+function createOpenAiCompatibleRuntime(name, providerConfig) {
+  const baseUrl = String(
+    providerConfig.base_url || "https://integrate.api.nvidia.com/v1"
+  ).replace(/\/+$/, "");
+  return {
+    name,
+    label: String(providerConfig.label || name).trim(),
+    type: String(providerConfig.type || "").trim().toLowerCase(),
+    chatUrl: baseUrl.endsWith("/chat/completions")
+      ? baseUrl
+      : `${baseUrl}/chat/completions`,
+    apiKey: String(providerConfig.api_key || "").trim(),
+    model: String(providerConfig.model || "").trim(),
+    temperature: configNumber(providerConfig.temperature, 1, 0, 2),
+    topP: configNumber(providerConfig.top_p, 1, 0, 1),
+    maxTokens: configNumber(providerConfig.max_tokens, 4096, 1, 1000000),
+    timeoutMs: configNumber(providerConfig.timeout_ms, 300000, 30000, 3600000),
+    maxToolRounds: configNumber(providerConfig.max_tool_rounds, 3, 1, 5),
+    toolsEnabled: configBoolean(providerConfig.tools_enabled, false),
+    hermesSessionContinuity: configBoolean(
+      providerConfig.hermes_session_continuity,
+      name.startsWith("hermes")
+    )
+  };
+}
+
+const DEFAULT_OPENAI_RUNTIME = createOpenAiCompatibleRuntime(
+  SELECTED_PROVIDER,
+  PROVIDER_CONFIG
+);
+const MODEL_ROUTER = createModelRouter(MODEL_ROUTING_CONFIG);
+const ROUTED_PROVIDER_RUNTIMES = new Map();
+
+if (MODEL_ROUTER.config.enabled) {
+  for (const route of Object.values(MODEL_ROUTER.config.routes)) {
+    if (ROUTED_PROVIDER_RUNTIMES.has(route.provider)) continue;
+    const loaded = loadProviderConfig(route.provider, {
+      configRoot: runtimeConfig.configRoot
+    });
+    if (loaded.provider.type !== "openai-compatible") {
+      throw new Error(
+        `语义路由 provider ${route.provider} 必须使用 openai-compatible 类型`
+      );
+    }
+    const providerRuntime = createOpenAiCompatibleRuntime(
+      loaded.profileName,
+      loaded.provider
+    );
+    if (!providerRuntime.apiKey || !providerRuntime.model) {
+      throw new Error(
+        `语义路由 provider ${route.provider} 缺少 api_key 或 model`
+      );
+    }
+    ROUTED_PROVIDER_RUNTIMES.set(route.provider, providerRuntime);
+  }
+}
 
 const OLLAMA_URL = (PROVIDER_CONFIG.url || "http://127.0.0.1:11434")
   .replace(/\/+$/, "");
@@ -161,7 +244,7 @@ const WEB_SEARCH_ENABLED = configBoolean(WEB_SEARCH_CONFIG.enabled, false);
 const IMESSAGE_PLAIN_TEXT = configBoolean(MESSAGE_CONFIG.plain_text, true);
 const DEFAULT_SYSTEM_PROMPT =
   String(MODEL_CONFIG.system_prompt || "").trim() ||
-  "你是通过 iMessage 与用户交流的本地 AI 助手。请结合给出的历史对话，直接、自然地回答当前消息。不要复述消息元数据，不要展示思考过程，只输出适合直接发送给用户的最终回复。";
+  BUILTIN_SYSTEM_PROMPT;
 const MODEL_TIMEZONE = String(MODEL_CONFIG.timezone || "Asia/Shanghai");
 const PROMPT_ROUTES_PATH = path.resolve(
   __dirname,
@@ -170,6 +253,41 @@ const PROMPT_ROUTES_PATH = path.resolve(
 
 const AUTO_REPLY = configBoolean(MESSAGE_CONFIG.auto_reply, false);
 const REPLY_PREFIX = String(MESSAGE_CONFIG.reply_prefix || "[AI助手]");
+const INCLUDE_OWN_MESSAGES = configBoolean(
+  MESSAGE_CONFIG.include_own_messages,
+  true
+);
+const INTERRUPT_ON_NEW_MESSAGE = configBoolean(
+  MESSAGE_CONFIG.interrupt_on_new_message,
+  true
+);
+const MESSAGE_MERGE_WINDOW_MS = configNumber(
+  MESSAGE_CONFIG.merge_window_ms,
+  1500,
+  100,
+  10000
+);
+const TRIGGER_CONFIG = MESSAGE_CONFIG.trigger || {};
+const TRIGGER_ROUTER = createTriggerRouter(TRIGGER_CONFIG);
+const DEFAULT_TRIGGER_SETTINGS = TRIGGER_ROUTER.defaultSettings;
+const FORWARDING_ROUTER = createForwardingRouter(FORWARDING_CONFIG);
+const NATIVE_GROUP_REPLY_CONFIG = MESSAGE_CONFIG.native_group_reply || {};
+const NATIVE_GROUP_REPLY_ENABLED = configBoolean(
+  NATIVE_GROUP_REPLY_CONFIG.enabled,
+  false
+);
+const NATIVE_GROUP_REPLY_FALLBACK = configBoolean(
+  NATIVE_GROUP_REPLY_CONFIG.fallback_to_plain_message,
+  true
+);
+const DEBUG_DATABASE_ENABLED = configBoolean(
+  DEBUG_DATABASE_CONFIG.enabled,
+  false
+);
+const DEBUG_DATABASE_PATH = path.resolve(
+  __dirname,
+  String(DEBUG_DATABASE_CONFIG.path || "data/debug.sqlite3")
+);
 const MAX_HISTORY_TURNS = configNumber(
   HISTORY_CONFIG.max_turns,
   12,
@@ -180,7 +298,6 @@ const CONVERSATION_TTL_MS = 6.5 * 24 * 60 * 60 * 1000;
 const RESET_COMMAND = "/reset";
 
 const OPENAI_COMPAT_PROVIDER_ALIASES = new Set(["openai-compatible"]);
-const API_KEY_REQUIRED_PROFILES = new Set(["hermes", "nvidia", "openai"]);
 
 if (
   AI_PROVIDER === "qianfan" &&
@@ -191,16 +308,10 @@ if (
 
 if (
   OPENAI_COMPAT_PROVIDER_ALIASES.has(AI_PROVIDER) &&
-  (!OPENAI_COMPAT_MODEL ||
-    (API_KEY_REQUIRED_PROFILES.has(SELECTED_PROVIDER) &&
-      !OPENAI_COMPAT_API_KEY))
+  (!OPENAI_COMPAT_API_KEY || !OPENAI_COMPAT_MODEL)
 ) {
   throw new Error(
-    `请在 ${runtimeConfig.providerPath} 配置 ${
-      API_KEY_REQUIRED_PROFILES.has(SELECTED_PROVIDER)
-        ? "api_key 和 model"
-        : "model"
-    }`
+    `请在 ${runtimeConfig.providerPath} 配置 api_key 和 model`
   );
 }
 
@@ -213,7 +324,7 @@ console.log(`iMessage 接入：imsg rpc（${IMSG_COMMAND}）`);
 if (CHECK_CONFIG_ONLY) {
   console.log("消息范围：已加载（检查模式不显示联系人或群聊标识）");
 } else {
-  console.log(`目标群：${TARGET_CHAT_GUID || "未限制"}`);
+  console.log(`目标群：${GROUP_SCOPE.mode === "all" ? "所有群聊" : GROUP_SCOPE.targets.join("、") || "未选择（不处理群聊 AI 请求）"}`);
   console.log(`单聊功能：${ENABLE_DIRECT_MESSAGES ? "开启" : "关闭"}`);
   console.log(
     `单聊白名单：${
@@ -223,9 +334,46 @@ if (CHECK_CONFIG_ONLY) {
 }
 console.log(`自动回复：${AUTO_REPLY ? "开启" : "关闭"}`);
 console.log(`iMessage 纯文本整理：${IMESSAGE_PLAIN_TEXT ? "开启" : "关闭"}`);
+console.log(`纳入我方手动消息：${INCLUDE_OWN_MESSAGES ? "开启" : "关闭"}`);
+console.log(`新消息打断生成：${INTERRUPT_ON_NEW_MESSAGE ? "开启" : "关闭"}`);
+console.log(`连续消息合并窗口：${MESSAGE_MERGE_WINDOW_MS} ms`);
+console.log(
+  `关键词触发默认：${
+    DEFAULT_TRIGGER_SETTINGS.enabled
+      ? `开启（${DEFAULT_TRIGGER_SETTINGS.keywords.join("、")}）`
+      : "关闭"
+  }；覆盖规则=${TRIGGER_ROUTER.routes.length}`
+);
+console.log(
+  `群聊原生引用回复：${
+    NATIVE_GROUP_REPLY_ENABLED
+      ? `开启（失败时${NATIVE_GROUP_REPLY_FALLBACK ? "普通回复" : "报错停止"}）`
+      : "关闭"
+  }`
+);
+console.log(
+  `群聊消息转发：${
+    FORWARDING_ROUTER.enabled
+      ? `开启（${FORWARDING_ROUTER.routes.length} 条规则）`
+      : "关闭"
+  }`
+);
+console.log(
+  `调试数据库：${
+    DEBUG_DATABASE_ENABLED ? DEBUG_DATABASE_PATH : "关闭"
+  }`
+);
 console.log(`本地历史保留：最近 ${MAX_HISTORY_TURNS} 轮`);
 console.log(`模型配置：${SELECTED_PROVIDER}（${PROVIDER_LABEL}）`);
 console.log(`模型后端类型：${AI_PROVIDER}`);
+if (MODEL_ROUTER.config.enabled) {
+  const routeSummary = Object.entries(MODEL_ROUTER.config.routes)
+    .map(([name, route]) => `${name}→${route.provider}`)
+    .join("，");
+  console.log(`语义模型路由：开启（${routeSummary}）`);
+} else {
+  console.log("语义模型路由：关闭");
+}
 if (AI_PROVIDER === "ollama") {
   console.log(`Ollama 模型：${OLLAMA_MODEL}`);
   console.log(`Ollama 地址：${OLLAMA_URL}`);
@@ -235,6 +383,9 @@ if (OPENAI_COMPAT_PROVIDER_ALIASES.has(AI_PROVIDER)) {
   console.log(`兼容 API 模型：${OPENAI_COMPAT_MODEL}`);
   console.log(`兼容 API 地址：${OPENAI_COMPAT_BASE_URL}`);
   console.log(
+    `Hermes 会话连续性：${HERMES_SESSION_CONTINUITY ? "开启" : "关闭"}`
+  );
+  console.log(
     `兼容 API 本地浏览器搜索：${
       OPENAI_COMPAT_TOOLS_ENABLED && WEB_SEARCH_ENABLED ? "开启" : "关闭"
     }`
@@ -243,9 +394,39 @@ if (OPENAI_COMPAT_PROVIDER_ALIASES.has(AI_PROVIDER)) {
 console.log(`模型时区：${MODEL_TIMEZONE}`);
 console.log("iMessage 发送方式：imsg RPC / Messages.app AppleScript");
 
+// 去重集合只保留最近的 ID，避免长时间运行时无限增长。
+const MAX_REMEMBERED_MESSAGE_IDS = 5000;
 const processedMessageIds = new Set();
-const conversationQueues = new Map();
+const sentBridgeMessageIds = new Set();
+
+function rememberMessageId(ids, id) {
+  ids.delete(id);
+  ids.add(id);
+  if (ids.size > MAX_REMEMBERED_MESSAGE_IDS) {
+    ids.delete(ids.values().next().value);
+  }
+}
+
+// 默认只输出摘要；logging.verbose 为 true 时输出完整 JSON（含消息原文）。
+function logPayload(value) {
+  if (VERBOSE_LOGS) {
+    console.log(JSON.stringify(value, null, 2));
+    return;
+  }
+  const summary = {};
+  for (const key of ["message_id", "chat_guid", "chat_id", "sender", "guid", "id"]) {
+    if (value?.[key] !== undefined && value[key] !== null && value[key] !== "") {
+      summary[key] = value[key];
+    }
+  }
+  if (typeof value?.text === "string") summary.text_chars = value.text.length;
+  console.log(JSON.stringify(summary));
+}
+const conversationStates = new Map();
 const conversationStorePath = path.resolve(__dirname, "conversations.json");
+const debugStore = new DebugStore(DEBUG_DATABASE_PATH, {
+  enabled: DEBUG_DATABASE_ENABLED && !CHECK_CONFIG_ONLY
+});
 
 class QianfanApiError extends Error {
   constructor(message, status, responseBody) {
@@ -271,87 +452,21 @@ function readPromptFile(promptFile) {
   return fs.readFileSync(promptPath, "utf8").trim();
 }
 
-function resolveRoutePrompt(route) {
-  if (typeof route.system_prompt === "string" && route.system_prompt.trim()) {
-    return route.system_prompt.trim();
-  }
-
-  if (typeof route.prompt_file === "string" && route.prompt_file.trim()) {
-    return readPromptFile(route.prompt_file.trim());
-  }
-
-  return "";
-}
-
 function loadPromptRoutes() {
+  const options = { defaultPrompt: DEFAULT_SYSTEM_PROMPT, readFile: readPromptFile, warn: message => console.warn(message) };
   if (!fs.existsSync(PROMPT_ROUTES_PATH)) {
     console.log("提示词分流：未配置，使用全局默认提示词");
-    return {
-      defaultPrompt: DEFAULT_SYSTEM_PROMPT,
-      routes: []
-    };
+    return createPromptRouter({}, options);
   }
 
   try {
     const config = JSON.parse(fs.readFileSync(PROMPT_ROUTES_PATH, "utf8"));
-    let defaultPrompt = DEFAULT_SYSTEM_PROMPT;
-
-    if (
-      typeof config.default_prompt_file === "string" &&
-      config.default_prompt_file.trim()
-    ) {
-      defaultPrompt = readPromptFile(config.default_prompt_file.trim());
-    } else if (
-      typeof config.default_system_prompt === "string" &&
-      config.default_system_prompt.trim()
-    ) {
-      defaultPrompt = config.default_system_prompt.trim();
-    }
-
-    const routes = [];
-
-    for (const [index, route] of (config.routes || []).entries()) {
-      const name = String(route?.name || `route-${index + 1}`).trim();
-      const senders = Array.isArray(route?.senders)
-        ? route.senders.map((value) => String(value).trim().toLowerCase())
-        : [];
-      const chatGuids = Array.isArray(route?.chat_guids)
-        ? route.chat_guids.map((value) => String(value).trim().toLowerCase())
-        : [];
-      const hasGroupCondition = typeof route?.is_group_chat === "boolean";
-      const hasMatchCondition =
-        senders.length > 0 || chatGuids.length > 0 || hasGroupCondition;
-
-      if (!hasMatchCondition) {
-        console.warn(`跳过提示词规则 ${name}：没有匹配条件`);
-        continue;
-      }
-
-      const prompt = resolveRoutePrompt(route);
-
-      if (!prompt) {
-        console.warn(`跳过提示词规则 ${name}：没有有效提示词`);
-        continue;
-      }
-
-      routes.push({
-        name,
-        senders,
-        chatGuids,
-        isGroupChat: route.is_group_chat,
-        hasGroupCondition,
-        prompt
-      });
-    }
-
-    console.log(`提示词分流：已加载 ${routes.length} 条规则`);
-    return { defaultPrompt, routes };
+    const router = createPromptRouter(config, options);
+    console.log(`提示词分流：已加载 ${router.routes.length} 条规则`);
+    return router;
   } catch (error) {
     console.warn(`读取提示词分流配置失败：${error.message}`);
-    return {
-      defaultPrompt: DEFAULT_SYSTEM_PROMPT,
-      routes: []
-    };
+    return createPromptRouter({}, options);
   }
 }
 
@@ -379,36 +494,8 @@ const conversationStore = loadConversationStore();
 const promptRouteConfig = loadPromptRoutes();
 
 function selectSystemPrompt(message) {
-  const sender = String(message?.sender || "").trim().toLowerCase();
-  const chatGuid = String(message?.chat_guid || "").trim().toLowerCase();
-  const isGroupChat = Boolean(message?.is_group_chat);
-
-  for (const route of promptRouteConfig.routes) {
-    if (route.senders.length && !route.senders.includes(sender)) {
-      continue;
-    }
-
-    if (route.chatGuids.length && !route.chatGuids.includes(chatGuid)) {
-      continue;
-    }
-
-    if (
-      route.hasGroupCondition &&
-      route.isGroupChat !== isGroupChat
-    ) {
-      continue;
-    }
-
-    return {
-      name: route.name,
-      prompt: route.prompt
-    };
-  }
-
-  return {
-    name: "default",
-    prompt: promptRouteConfig.defaultPrompt
-  };
+  const { name, prompt } = promptRouteConfig.select(message);
+  return { name, prompt };
 }
 
 function normalizeMessage(payload) {
@@ -519,6 +606,16 @@ function getEndUserId(message) {
     .digest("hex");
 
   return `imsg_${digest.slice(0, 32)}`;
+}
+
+function getHermesSessionKey(message, routeName = "default", fresh = false) {
+  const scope = MODEL_ROUTER.config.enabled ? `${getConversationKey(message)}:${routeName}` : getConversationKey(message);
+  const digest = crypto
+    .createHash("sha256")
+    .update(fresh ? `${scope}:${crypto.randomBytes(16).toString('hex')}` : scope)
+    .digest("hex");
+
+  return `imsg_${digest.slice(0, 48)}`;
 }
 
 function buildAgentQuery(message) {
@@ -1072,82 +1169,229 @@ async function callOllama(imessageEvent) {
   return result;
 }
 
-async function openAiCompatibleChatRequest(messages) {
+async function openAiCompatibleChatRequest(
+  messages,
+  {
+    providerRuntime = DEFAULT_OPENAI_RUNTIME,
+    hermesSessionKey = "",
+    hermesSessionId = "",
+    abortSignal = null
+  } = {}
+) {
   const controller = new AbortController();
+  let didTimeOut = false;
+  let returnedHermesSessionId = "";
+  const externalAbortHandler = () => controller.abort();
+  if (abortSignal) {
+    if (abortSignal.aborted) controller.abort();
+    else abortSignal.addEventListener("abort", externalAbortHandler, { once: true });
+  }
   const timeout = setTimeout(
-    () => controller.abort(),
-    OPENAI_COMPAT_TIMEOUT_MS
+    () => {
+      didTimeOut = true;
+      controller.abort();
+    },
+    providerRuntime.timeoutMs
   );
 
   try {
     const requestBody = {
-      model: OPENAI_COMPAT_MODEL,
+      model: providerRuntime.model,
       messages,
-      temperature: OPENAI_COMPAT_TEMPERATURE,
-      top_p: OPENAI_COMPAT_TOP_P,
-      max_tokens: OPENAI_COMPAT_MAX_TOKENS,
-      stream: false
+      temperature: providerRuntime.temperature,
+      top_p: providerRuntime.topP,
+      max_tokens: providerRuntime.maxTokens,
+      stream: providerRuntime.hermesSessionContinuity
     };
 
-    if (OPENAI_COMPAT_TOOLS_ENABLED && WEB_SEARCH_ENABLED) {
+    if (providerRuntime.toolsEnabled && WEB_SEARCH_ENABLED) {
       requestBody.tools = [WEB_SEARCH_TOOL];
     }
 
-    const headers = { "Content-Type": "application/json" };
-    if (OPENAI_COMPAT_API_KEY) {
-      headers.Authorization = `Bearer ${OPENAI_COMPAT_API_KEY}`;
+    const headers = {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${providerRuntime.apiKey}`
+    };
+
+    if (providerRuntime.hermesSessionContinuity && hermesSessionKey) {
+      headers["X-Hermes-Session-Key"] = hermesSessionKey;
     }
 
-    const response = await fetch(OPENAI_COMPAT_CHAT_URL, {
+    if (providerRuntime.hermesSessionContinuity && hermesSessionId) {
+      headers["X-Hermes-Session-Id"] = hermesSessionId;
+    }
+
+    const response = await fetch(providerRuntime.chatUrl, {
       method: "POST",
       headers,
       body: JSON.stringify(requestBody),
       signal: controller.signal
     });
-    const rawText = await response.text();
-    const result = parseResponseText(rawText);
+    returnedHermesSessionId =
+      response.headers.get("x-hermes-session-id")?.trim() || "";
+
+    let result;
+    if (!response.ok || !providerRuntime.hermesSessionContinuity) {
+      const rawText = await response.text();
+      result = parseResponseText(rawText);
+    } else {
+      result = await parseChatCompletionsSse(response);
+    }
 
     if (!response.ok || result.error) {
-      throw new Error(
+      const requestError = new Error(
         `OpenAI-compatible 调用失败，HTTP ${response.status}: ${JSON.stringify(
           result
         )}`
       );
+      requestError.status = response.status;
+      requestError.responseBody = result;
+      throw requestError;
     }
 
-    return result;
+    return {
+      result,
+      hermesSessionId: returnedHermesSessionId
+    };
   } catch (error) {
-    if (error.name === "AbortError") {
+    if (controller.signal.aborted && abortSignal?.aborted && !didTimeOut) {
+      const interrupted = new Error("Hermes 生成已被新 iMessage 打断");
+      interrupted.name = "ModelRequestInterruptedError";
+      interrupted.interrupted = true;
+      interrupted.hermesSessionId = returnedHermesSessionId;
+      interrupted.sessionAccepted = Boolean(returnedHermesSessionId);
+      throw interrupted;
+    }
+    if (controller.signal.aborted || error.name === "AbortError") {
       throw new Error(
-        `OpenAI-compatible 调用超时（${OPENAI_COMPAT_TIMEOUT_MS} ms）`
+        `OpenAI-compatible 调用超时（${providerRuntime.timeoutMs} ms）`
       );
     }
     throw error;
   } finally {
     clearTimeout(timeout);
+    abortSignal?.removeEventListener("abort", externalAbortHandler);
   }
 }
 
-async function callOpenAiCompatible(imessageEvent) {
+async function callOpenAiCompatible(
+  imessageEvent,
+  {
+    abortSignal = null,
+    providerRuntime = DEFAULT_OPENAI_RUNTIME,
+    routeName = SELECTED_PROVIDER
+  } = {}
+) {
   const conversationKey = migrateLegacyConversation(imessageEvent);
   const entry = conversationStore[conversationKey] || {};
   const history = Array.isArray(entry.history) ? entry.history : [];
   const promptRoute = selectSystemPrompt(imessageEvent);
-  const toolsEnabled = OPENAI_COMPAT_TOOLS_ENABLED && WEB_SEARCH_ENABLED;
-  const messages = buildChatMessages(
+  const toolsEnabled = providerRuntime.toolsEnabled && WEB_SEARCH_ENABLED;
+  const hermesSessions =
+    entry.hermes_sessions && typeof entry.hermes_sessions === "object"
+      ? entry.hermes_sessions
+      : {};
+  // A worker session only contains turns previously sent to that worker.
+  // When routing switches, start a fresh Hermes session seeded from the
+  // bridge's shared history so the new worker sees intervening turns too.
+  const sameRouteAsPrevious = entry.model_route === routeName;
+  const routeSession = sameRouteAsPrevious
+    ? hermesSessions[routeName] || {}
+    : {};
+  const canUseLegacySession =
+    routeName === SELECTED_PROVIDER &&
+    (!entry.model_route || sameRouteAsPrevious);
+  const hermesSessionKey = providerRuntime.hermesSessionContinuity
+    ? String(
+        routeSession.key ||
+        (canUseLegacySession ? entry.hermes_session_key : "") ||
+        getHermesSessionKey(imessageEvent, routeName, Boolean(entry.model_route && !sameRouteAsPrevious))
+      )
+    : "";
+  let hermesSessionId = providerRuntime.hermesSessionContinuity
+    ? String(
+        routeSession.id ||
+        (canUseLegacySession ? entry.hermes_session_id : "") ||
+        ""
+      ).trim()
+    : "";
+  let messages = buildChatMessages(
     imessageEvent,
-    history,
+    hermesSessionId ? [] : history,
     promptRoute.prompt,
     { toolsEnabled }
   );
 
   console.log(
-    `正在调用 OpenAI-compatible API：model=${OPENAI_COMPAT_MODEL}，history=${history.length}，prompt_route=${promptRoute.name}`
+    `正在调用模型路由：route=${routeName}，provider=${providerRuntime.name}，model=${providerRuntime.model}，history=${history.length}，history_source=${hermesSessionId ? "hermes" : "bridge"}，prompt_route=${promptRoute.name}`
   );
 
   let result;
-  for (let round = 0; round <= OPENAI_COMPAT_MAX_TOOL_ROUNDS; round += 1) {
-    result = await openAiCompatibleChatRequest(messages);
+  let sessionRecoveryAttempted = false;
+  for (let round = 0; round <= providerRuntime.maxToolRounds; round += 1) {
+    let response;
+
+    try {
+      response = await openAiCompatibleChatRequest(messages, {
+        providerRuntime,
+        hermesSessionKey,
+        hermesSessionId,
+        abortSignal
+      });
+    } catch (error) {
+      if (error.interrupted) {
+        if (error.hermesSessionId) {
+          hermesSessionId = error.hermesSessionId;
+          conversationStore[conversationKey] = {
+            ...conversationStore[conversationKey],
+            model_route: routeName,
+            model_route_at: new Date().toISOString(),
+            hermes_sessions: {
+              ...hermesSessions,
+              [routeName]: {
+                key: hermesSessionKey,
+                id: hermesSessionId
+              }
+            },
+            updated_at: new Date().toISOString()
+          };
+          saveConversationStore(conversationStore);
+        }
+        throw error;
+      }
+
+      const canRecoverSession =
+        providerRuntime.hermesSessionContinuity &&
+        hermesSessionId &&
+        !sessionRecoveryAttempted &&
+        [400, 403, 404].includes(error.status);
+
+      if (!canRecoverSession) {
+        throw error;
+      }
+
+      console.warn(
+        `Hermes 会话已失效（HTTP ${error.status}），正在用 Bridge 历史重建`
+      );
+      sessionRecoveryAttempted = true;
+      hermesSessionId = "";
+      messages = buildChatMessages(
+        imessageEvent,
+        history,
+        promptRoute.prompt,
+        { toolsEnabled }
+      );
+      response = await openAiCompatibleChatRequest(messages, {
+        providerRuntime,
+        hermesSessionKey,
+        abortSignal
+      });
+    }
+
+    result = response.result;
+    if (response.hermesSessionId) {
+      hermesSessionId = response.hermesSessionId;
+    }
     const assistantMessage = result?.choices?.[0]?.message || {};
     const toolCalls = Array.isArray(assistantMessage.tool_calls)
       ? assistantMessage.tool_calls
@@ -1155,9 +1399,9 @@ async function callOpenAiCompatible(imessageEvent) {
 
     if (!toolCalls.length) break;
 
-    if (round >= OPENAI_COMPAT_MAX_TOOL_ROUNDS) {
+    if (round >= providerRuntime.maxToolRounds) {
       console.warn(
-        `OpenAI-compatible 工具调用超过 ${OPENAI_COMPAT_MAX_TOOL_ROUNDS} 轮，停止执行`
+        `OpenAI-compatible 工具调用超过 ${providerRuntime.maxToolRounds} 轮，停止执行`
       );
       result = {
         ...result,
@@ -1192,8 +1436,21 @@ async function callOpenAiCompatible(imessageEvent) {
 
   conversationStore[conversationKey] = {
     ...entry,
-    provider: "openai-compatible",
-    model: OPENAI_COMPAT_MODEL,
+    provider: providerRuntime.name,
+    model: providerRuntime.model,
+    model_route: routeName,
+    model_route_at: new Date().toISOString(),
+    ...(providerRuntime.hermesSessionContinuity
+      ? {
+          hermes_sessions: {
+            ...hermesSessions,
+            [routeName]: {
+              key: hermesSessionKey,
+              id: hermesSessionId
+            }
+          }
+        }
+      : {}),
     end_user_id: entry.end_user_id || getEndUserId(imessageEvent),
     created_at: entry.created_at || new Date().toISOString(),
     updated_at: new Date().toISOString()
@@ -1203,16 +1460,75 @@ async function callOpenAiCompatible(imessageEvent) {
   return result;
 }
 
-async function callConfiguredModel(imessageEvent) {
+function decideModelRoute(imessageEvent) {
+  if (!MODEL_ROUTER.config.enabled) {
+    return {
+      route: SELECTED_PROVIDER,
+      provider: SELECTED_PROVIDER,
+      candidates: [SELECTED_PROVIDER],
+      text: imessageEvent.text,
+      reason: "routing-disabled"
+    };
+  }
+
+  const entry = conversationStore[getConversationKey(imessageEvent)] || {};
+  return MODEL_ROUTER.decide({
+    text: imessageEvent.text,
+    previousRoute: entry.model_route,
+    previousRouteAt: entry.model_route_at
+  });
+}
+
+async function callConfiguredModel(imessageEvent, options = {}) {
+  const decision = options.routingDecision || decideModelRoute(imessageEvent);
+
+  if (MODEL_ROUTER.config.enabled) {
+    const errors = [];
+    for (const routeName of decision.candidates) {
+      if (options.abortSignal?.aborted) throw createSupersededError(true);
+      const routeConfig = MODEL_ROUTER.config.routes[routeName];
+      const providerRuntime = ROUTED_PROVIDER_RUNTIMES.get(routeConfig.provider);
+      const routedEvent = {
+        ...imessageEvent,
+        text: decision.text,
+        model_route: routeName
+      };
+
+      try {
+        const result = await callOpenAiCompatible(routedEvent, {
+          abortSignal: options.abortSignal,
+          providerRuntime,
+          routeName
+        });
+        return {
+          result,
+          route: routeName,
+          provider: providerRuntime.name,
+          reason: decision.reason,
+          fallbackUsed: routeName !== decision.route
+        };
+      } catch (error) {
+        if (error.interrupted) throw error;
+        errors.push(`${routeName}: ${error.message}`);
+        console.warn(`模型路由 ${routeName} 失败，尝试降级：${error.message}`);
+      }
+    }
+
+    throw new Error(`所有模型路由均失败：${errors.join(" | ")}`);
+  }
+
   if (AI_PROVIDER === "ollama") {
-    return callOllama(imessageEvent);
+    return { result: await callOllama(imessageEvent), route: SELECTED_PROVIDER };
   }
 
   if (OPENAI_COMPAT_PROVIDER_ALIASES.has(AI_PROVIDER)) {
-    return callOpenAiCompatible(imessageEvent);
+    return {
+      result: await callOpenAiCompatible(imessageEvent, options),
+      route: SELECTED_PROVIDER
+    };
   }
 
-  return callQianfan(imessageEvent);
+  return { result: await callQianfan(imessageEvent), route: SELECTED_PROVIDER };
 }
 
 function recordConversationTurn(imessageEvent, answer) {
@@ -1271,97 +1587,224 @@ function getModelAnswer(result) {
   return "";
 }
 
-async function sendIMessage(message, text) {
-  console.log("========== imsg RPC 发送请求 ==========");
-  console.log(
-    JSON.stringify(
-      {
-        chat_id: message.chat_id || null,
-        chat_guid: message.chat_guid,
-        text
-      },
-      null,
-      2
-    )
-  );
-  return imsgClient.sendMessage(message, text);
+function recordDebug(sender, event) {
+  try {
+    debugStore.record(sender, event);
+  } catch (error) {
+    console.warn(`写入调试数据库失败：${error.message}`);
+  }
 }
 
-async function handleNewMessage(message) {
-  console.log("\n========== 收到新消息 ==========");
-  console.log(JSON.stringify(message, null, 2));
-
-  if (!message.text.trim()) {
-    console.log("跳过：不是文本消息");
-    return;
+function getStoredHermesSessionId(message) {
+  const entry = conversationStore[getConversationKey(message)] || {};
+  const routeName = String(entry.model_route || "").trim();
+  const routedSession = routeName && entry.hermes_sessions?.[routeName];
+  if (routedSession?.id) {
+    return String(routedSession.id).trim();
   }
+  return String(entry.hermes_session_id || "").trim();
+}
 
-  if (message.is_from_me) {
-    console.log("跳过：自己发送的消息，避免 AI 回复自身形成循环");
-    return;
-  }
+async function sendIMessage(message, text, debug = {}) {
+  console.log("========== imsg RPC 发送请求 ==========");
+  logPayload({
+    chat_id: message.chat_id || null,
+    chat_guid: message.chat_guid,
+    text
+  });
+  const replyToGuid = String(
+    message.reply_to_message_id || message.message_id || ""
+  ).trim();
+  const shouldUseNativeGroupReply =
+    NATIVE_GROUP_REPLY_ENABLED &&
+    message.is_group_chat &&
+    !message.is_from_me &&
+    Boolean(replyToGuid);
+  let result;
 
-  if (!message.chat_guid) {
-    console.log("跳过：未识别到 chat_guid");
-    return;
-  }
-
-  if (message.is_group_chat) {
-    if (TARGET_CHAT_GUID && message.chat_guid !== TARGET_CHAT_GUID) {
-      console.log(`跳过：不是目标群，当前群：${message.chat_guid}`);
-      return;
+  if (shouldUseNativeGroupReply) {
+    try {
+      result = await imsgClient.sendThreadedReply(message, text, replyToGuid);
+      console.log(`已使用原生引用回复：reply_to=${replyToGuid}`);
+    } catch (error) {
+      if (!NATIVE_GROUP_REPLY_FALLBACK) throw error;
+      console.warn(`原生引用回复不可用，改用普通群消息：${error.message}`);
+      result = await imsgClient.sendMessage(message, text);
     }
-  } else if (!isAllowedDirectUser(message.sender)) {
-    console.log(`跳过：单聊用户不在白名单或单聊功能未开启：${message.sender}`);
-    return;
+  } else {
+    result = await imsgClient.sendMessage(message, text);
   }
+  for (const id of [result?.guid, result?.message_id, result?.id]) {
+    if (id !== undefined && id !== null && String(id).trim()) {
+      rememberMessageId(sentBridgeMessageIds, String(id).trim());
+    }
+  }
+  recordDebug(message.sender, {
+    eventType: debug.eventType || "message",
+    direction: "outgoing",
+    messageId: result?.guid || result?.message_id || result?.id,
+    chatGuid: message.chat_guid,
+    text,
+    promptRoute: debug.promptRoute,
+    hermesSessionId: getStoredHermesSessionId(message),
+    status: debug.status,
+    metadata: {
+      ...debug.metadata,
+      native_group_reply: shouldUseNativeGroupReply,
+      reply_to_message_id: shouldUseNativeGroupReply ? replyToGuid : null
+    }
+  });
+  return result;
+}
 
-  if (message.message_id && processedMessageIds.has(message.message_id)) {
-    console.log("跳过：重复消息");
-    return;
-  }
+async function forwardGroupMessage(message) {
+  const routes = FORWARDING_ROUTER.match(message);
+  if (!routes.length) return;
 
-  if (message.message_id) {
-    processedMessageIds.add(message.message_id);
+  for (const route of routes) {
+    const text = renderForwardedMessage(message, route);
+    for (const targetChatGuid of route.targetChatGuids) {
+      const target = {
+        chat_guid: targetChatGuid,
+        sender: message.sender,
+        is_group_chat: true,
+        is_from_me: true
+      };
+
+      try {
+        await sendIMessage(target, text, {
+          eventType: "forward",
+          status: "completed",
+          metadata: {
+            forwarding_route: route.name,
+            source_chat_guid: message.chat_guid,
+            source_message_id: message.message_id,
+            target_chat_guid: targetChatGuid
+          }
+        });
+        console.log(`群聊消息已转发：${route.name} → ${targetChatGuid}`);
+      } catch (error) {
+        recordDebug(message.sender, {
+          eventType: "forward_error",
+          direction: "internal",
+          messageId: message.message_id,
+          chatGuid: message.chat_guid,
+          text: message.text,
+          status: "failed",
+          metadata: {
+            forwarding_route: route.name,
+            target_chat_guid: targetChatGuid,
+            message: error.message
+          }
+        });
+        console.error(`群聊转发失败：${route.name} → ${targetChatGuid}：${error.message}`);
+      }
+    }
   }
+}
+
+function createSupersededError(sessionAccepted = true) {
+  const error = new Error("Hermes 生成已被新 iMessage 打断");
+  error.name = "ModelRequestInterruptedError";
+  error.interrupted = true;
+  error.sessionAccepted = sessionAccepted;
+  return error;
+}
+
+async function handleNewMessage(message, { abortSignal = null } = {}) {
+  console.log("\n========== 处理消息批次 ==========");
+  logPayload(message);
+  const promptRoute = selectSystemPrompt(message);
+  const routingDecision = decideModelRoute(message);
+  const routedMessage = {
+    ...message,
+    text: routingDecision.text
+  };
 
   try {
-    if (message.text.trim().toLowerCase() === RESET_COMMAND) {
-      resetConversation(message);
-
-      if (AUTO_REPLY) {
-        await sendIMessage(
-          message,
-          `${REPLY_PREFIX}\n会话上下文已重置，下一条消息会开始新对话。`
-        );
-      } else {
-        console.log("AUTO_REPLY=false：会话已重置，但不发送确认消息");
+    recordDebug(message.sender, {
+      eventType: "model_request",
+      direction: "internal",
+      chatGuid: message.chat_guid,
+      text: message.text,
+      triggerKeyword: message.trigger_keyword,
+      promptRoute: promptRoute.name,
+      hermesSessionId: getStoredHermesSessionId(message),
+      status: "started",
+      metadata: {
+        batched_message_count: message.batched_message_count || 1,
+        model_route: routingDecision.route,
+        model_route_reason: routingDecision.reason
       }
+    });
+    console.log(
+      `正在调用模型路由：${routingDecision.route}（${routingDecision.reason}）...`
+    );
+    const routedResult = await callConfiguredModel(routedMessage, {
+      abortSignal,
+      routingDecision
+    });
+    const modelResult = routedResult.result;
 
-      return;
+    if (abortSignal?.aborted) {
+      throw createSupersededError(true);
     }
-
-    console.log(`正在调用模型后端：${AI_PROVIDER}...`);
-    const modelResult = await callConfiguredModel(message);
-
-    console.log(`========== ${AI_PROVIDER} 原始返回 ==========`);
-    console.log(JSON.stringify(modelResult, null, 2));
 
     const rawAnswer = getModelAnswer(modelResult);
     const answer = IMESSAGE_PLAIN_TEXT
       ? formatForIMessage(rawAnswer)
       : rawAnswer;
 
+    // 取不到回答时总是输出原始返回，方便排查。
+    if (VERBOSE_LOGS || !answer) {
+      console.log(
+        `========== ${routedResult.route || AI_PROVIDER} 原始返回 ==========`
+      );
+      console.log(JSON.stringify(modelResult, null, 2));
+    } else {
+      console.log(
+        `${routedResult.route || AI_PROVIDER} 返回回答：${answer.length} 字`
+      );
+    }
+
     if (!answer) {
-      console.log(`${AI_PROVIDER} 未找到可发送的文本字段，请查看原始返回。`);
+      console.log(
+        `${routedResult.route || AI_PROVIDER} 未找到可发送的文本字段，请查看原始返回。`
+      );
+      recordDebug(message.sender, {
+        eventType: "model_response",
+        direction: "internal",
+        chatGuid: message.chat_guid,
+        promptRoute: promptRoute.name,
+        hermesSessionId: getStoredHermesSessionId(message),
+        status: "empty"
+      });
       return;
+    }
+
+    if (abortSignal?.aborted) {
+      throw createSupersededError(true);
     }
 
     console.log("========== 解析出的回答 ==========");
     console.log(answer);
 
-    recordConversationTurn(message, answer);
-
+    recordConversationTurn(routedMessage, answer);
+    recordDebug(message.sender, {
+      eventType: "model_response",
+      direction: "internal",
+      chatGuid: message.chat_guid,
+      text: answer,
+      promptRoute: promptRoute.name,
+      hermesSessionId: getStoredHermesSessionId(message),
+      status: "completed",
+      metadata: {
+        model_route: routedResult.route,
+        model_provider: routedResult.provider,
+        model_route_reason: routedResult.reason,
+        fallback_used: Boolean(routedResult.fallbackUsed)
+      }
+    });
     if (!AUTO_REPLY) {
       console.log("AUTO_REPLY=false：仅打印模型回答，不发送 iMessage");
       return;
@@ -1370,39 +1813,256 @@ async function handleNewMessage(message) {
     const reply = `${REPLY_PREFIX}\n${answer}`;
 
     console.log("正在通过 imsg RPC 发送 iMessage 回复...");
-    const sendResult = await sendIMessage(message, reply);
+    const sendResult = await sendIMessage(message, reply, {
+      eventType: "answer",
+      promptRoute: promptRoute.name,
+      status: "completed"
+    });
 
     console.log("========== iMessage 已发送 ==========");
-    console.log(JSON.stringify(sendResult, null, 2));
+    logPayload(sendResult);
   } catch (error) {
+    recordDebug(message.sender, {
+      eventType: error.interrupted ? "model_interrupted" : "error",
+      direction: "internal",
+      chatGuid: message.chat_guid,
+      promptRoute: promptRoute.name,
+      hermesSessionId: error.hermesSessionId || getStoredHermesSessionId(message),
+      status: error.interrupted ? "interrupted" : "failed",
+      metadata: { message: error.message }
+    });
+    if (error.interrupted) {
+      throw error;
+    }
     console.error("处理消息失败：", error.message);
   }
 }
 
-/*
-  同一联系人或群聊的消息必须串行处理，避免快速连发导致请求乱序，
-  也避免首次消息并发创建多个 conversation_id。
-*/
-function enqueueMessage(payload) {
-  const message = normalizeMessage(payload);
-  const queueKey = getConversationKey(message);
-  const previous = conversationQueues.get(queueKey) || Promise.resolve();
-  const current = previous
-    .catch((error) => {
-      console.error(`上一条消息处理失败，继续队列：${error.message}`);
-    })
-    .then(() => handleNewMessage(message));
+function getDirectChatIdentifier(message) {
+  const chatGuid = String(message?.chat_guid || "").trim().toLowerCase();
+  const separatorIndex = chatGuid.indexOf(";-;");
+  return separatorIndex >= 0 ? chatGuid.slice(separatorIndex + 3) : "";
+}
 
-  conversationQueues.set(queueKey, current);
+function isMessageInScope(message) {
+  if (message.is_group_chat) {
+    return GROUP_SCOPE.includes(message.chat_guid);
+  }
 
-  const cleanup = () => {
-    if (conversationQueues.get(queueKey) === current) {
-      conversationQueues.delete(queueKey);
+  if (!ENABLE_DIRECT_MESSAGES) return false;
+  if (!ALLOWED_DIRECT_USERS.length) return true;
+
+  const sender = String(message.sender || "").trim().toLowerCase();
+  const directIdentifier = getDirectChatIdentifier(message);
+  return (
+    ALLOWED_DIRECT_USERS.includes(sender) ||
+    (directIdentifier && ALLOWED_DIRECT_USERS.includes(directIdentifier))
+  );
+}
+
+function getConversationState(conversationKey) {
+  if (!conversationStates.has(conversationKey)) {
+    conversationStates.set(conversationKey, {
+      pending: [],
+      needsReply: false,
+      timer: null,
+      active: null,
+      version: 0
+    });
+  }
+  return conversationStates.get(conversationKey);
+}
+
+function scheduleConversationDrain(conversationKey, state) {
+  if (!state.needsReply || state.active) return;
+  if (state.timer) clearTimeout(state.timer);
+  state.timer = setTimeout(() => {
+    state.timer = null;
+    drainConversation(conversationKey).catch((error) => {
+      console.error(`合并消息处理失败：${error.message}`);
+    });
+  }, MESSAGE_MERGE_WINDOW_MS);
+}
+
+async function drainConversation(conversationKey) {
+  const state = conversationStates.get(conversationKey);
+  if (!state || state.active || !state.needsReply) return;
+
+  const batch = state.pending.splice(0);
+  const mergedMessage = mergeConversationMessages(batch);
+  if (!mergedMessage) return;
+
+  state.needsReply = false;
+  const controller = new AbortController();
+  const runVersion = state.version;
+  const run = { controller, batch, runVersion };
+  state.active = run;
+
+  console.log(`准备处理 ${batch.length} 条合并消息`);
+  try {
+    await handleNewMessage(mergedMessage, { abortSignal: controller.signal });
+  } catch (error) {
+    if (!error.interrupted) throw error;
+
+    console.log("已中断旧回答，将等待新消息合并后重新生成");
+    if (state.version === runVersion) {
+      if (!error.sessionAccepted) {
+        state.pending.unshift(...batch);
+      }
+      state.needsReply = true;
     }
+  } finally {
+    if (state.active === run) state.active = null;
+
+    if (state.needsReply) {
+      scheduleConversationDrain(conversationKey, state);
+    } else if (!state.pending.length && !state.timer) {
+      conversationStates.delete(conversationKey);
+    }
+  }
+}
+
+function cancelConversationWork(conversationKey) {
+  const state = conversationStates.get(conversationKey);
+  if (!state) return;
+  state.version += 1;
+  state.needsReply = false;
+  state.pending.length = 0;
+  if (state.timer) clearTimeout(state.timer);
+  state.timer = null;
+  state.active?.controller.abort();
+  if (!state.active) conversationStates.delete(conversationKey);
+}
+
+async function enqueueMessage(payload) {
+  const message = normalizeMessage(payload);
+  console.log("\n========== 收到新 iMessage ==========");
+  logPayload(message);
+
+  if (!message.text.trim()) {
+    console.log("跳过：不是文本消息");
+    return;
+  }
+  if (!message.chat_guid) {
+    console.log("跳过：未识别到 chat_guid");
+    return;
+  }
+  if (message.message_id && processedMessageIds.has(message.message_id)) {
+    console.log("跳过：重复消息");
+    return;
+  }
+  if (message.message_id) rememberMessageId(processedMessageIds, message.message_id);
+
+  if (
+    isBridgeGeneratedMessage(
+      message,
+      [REPLY_PREFIX, "[转发自 "],
+      sentBridgeMessageIds
+    )
+  ) {
+    console.log("跳过：Bridge 自己发出的 AI 回复");
+    return;
+  }
+
+  await forwardGroupMessage(message);
+
+  if (!isMessageInScope(message)) {
+    console.log("跳过 AI 处理：消息不在已配置的群聊或单聊范围内");
+    return;
+  }
+
+  const conversationKey = getConversationKey(message);
+  if (message.text.trim().toLowerCase() === RESET_COMMAND) {
+    recordDebug(message.sender, {
+      eventType: "reset",
+      direction: message.is_from_me ? "outgoing_manual" : "incoming",
+      messageId: message.message_id,
+      chatGuid: message.chat_guid,
+      text: message.text,
+      status: "completed"
+    });
+    cancelConversationWork(conversationKey);
+    resetConversation(message);
+    if (!message.is_from_me && AUTO_REPLY) {
+      await sendIMessage(
+        message,
+        `${REPLY_PREFIX}\n会话上下文已重置，下一条消息会开始新对话。`
+      );
+    }
+    return;
+  }
+
+  if (message.is_from_me && !INCLUDE_OWN_MESSAGES) {
+    console.log("跳过：我方手动消息纳入功能已关闭");
+    return;
+  }
+
+  const triggerSettings = TRIGGER_ROUTER.resolve(message);
+  const triggerKeyword = message.is_from_me
+    ? ""
+    : findTriggerKeyword(message.text, triggerSettings.keywords, {
+        caseSensitive: triggerSettings.caseSensitive
+      });
+  const shouldReply =
+    !message.is_from_me &&
+    (!triggerSettings.enabled || Boolean(triggerKeyword));
+  let modelMessage = {
+    ...message,
+    trigger_keyword: triggerKeyword,
+    trigger_route: triggerSettings.name
   };
 
-  current.then(cleanup, cleanup);
-  return current;
+  if (shouldReply && triggerSettings.stripKeyword && triggerKeyword) {
+    const stripped = stripTriggerKeywords(message.text, triggerSettings.keywords, {
+      caseSensitive: triggerSettings.caseSensitive
+    });
+    modelMessage.text = stripped || "请根据当前对话作出回应。";
+  }
+
+  recordDebug(message.sender, {
+    eventType: "message",
+    direction: message.is_from_me ? "outgoing_manual" : "incoming",
+    messageId: message.message_id,
+    chatGuid: message.chat_guid,
+    text: message.text,
+    triggerKeyword,
+    status: shouldReply
+      ? "triggered"
+      : message.is_from_me
+        ? "context"
+        : "no_trigger",
+    metadata: {
+      is_group_chat: message.is_group_chat,
+      sent_at: message.sent_at,
+      trigger_route: triggerSettings.name
+    }
+  });
+
+  const state = getConversationState(conversationKey);
+  state.pending.push(modelMessage);
+  if (state.pending.length > 50) state.pending.splice(0, state.pending.length - 50);
+
+  if (shouldReply) state.needsReply = true;
+
+  if (
+    state.active &&
+    INTERRUPT_ON_NEW_MESSAGE &&
+    (shouldReply || message.is_from_me)
+  ) {
+    state.needsReply = true;
+    console.log("新消息到达，正在中断当前 Hermes 生成");
+    state.active.controller.abort();
+    return;
+  }
+
+  if (message.is_from_me) {
+    console.log("已记录我方手动消息，将在对方下次来信时一并告诉 Hermes");
+  } else if (!shouldReply) {
+    console.log(
+      `已记录为上下文但不回复：触发规则=${triggerSettings.name}，关键词=${triggerSettings.keywords.join("、")}`
+    );
+  }
+  scheduleConversationDrain(conversationKey, state);
 }
 
 const imsgClient = new ImsgRpcClient({
@@ -1483,6 +2143,8 @@ async function shutdown(signal) {
   console.log(`收到 ${signal}，正在关闭 imsg RPC...`);
   if (imsgReconnectTimer) clearTimeout(imsgReconnectTimer);
   await imsgClient.stop();
+  await closeBrowser();
+  debugStore.close();
 }
 
 process.on("SIGINT", () => {

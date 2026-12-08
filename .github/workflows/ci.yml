@@ -10,10 +10,10 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: macos-14
     strategy:
       matrix:
-        node-version: [18, 22]
+        node-version: [22, 24]
 
     steps:
       - uses: actions/checkout@v4
@@ -23,3 +23,12 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - run: npm ci --prefix hermes/mcp --omit=dev --no-audit --no-fund
+      - run: |
+          for script in install.sh scripts/*.sh hermes/*.sh hermes/mcp/*.sh; do
+            bash -n "$script"
+          done
+      - run: npx playwright install --only-shell chromium
+        if: matrix.node-version == 24
+      - run: npm run test:ui
+        if: matrix.node-version == 24

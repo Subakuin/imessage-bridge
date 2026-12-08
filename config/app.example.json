@@ -1,6 +1,6 @@
 {
   "imsg": {
-    "command": "imsg",
+    "command": "",
     "rpc_timeout_ms": 30000,
     "watch_debounce_ms": 500,
     "watch_buffer_limit": 256,
@@ -12,17 +12,84 @@
     "allowed_direct_users": [],
     "auto_reply": false,
     "reply_prefix": "[AI助手]",
-    "plain_text": true
+    "plain_text": true,
+    "include_own_messages": true,
+    "interrupt_on_new_message": true,
+    "merge_window_ms": 1500,
+    "native_group_reply": {
+      "enabled": false,
+      "fallback_to_plain_message": true
+    },
+    "trigger": {
+      "default": {
+        "enabled": true,
+        "keywords": ["@AI"],
+        "case_sensitive": false,
+        "strip_keyword": true
+      },
+      "routes": []
+    }
+  },
+  "forwarding": {
+    "enabled": false,
+    "template": "[转发自 {source_group}]\n发送者：{sender}\n消息：{message}",
+    "routes": []
   },
   "history": {
-    "max_turns": 12
+    "max_turns": 6
   },
   "model": {
     "timezone": "Asia/Shanghai",
-    "system_prompt": ""
+    "system_prompt": "",
+    "routing": {
+      "enabled": false,
+      "default_route": "local",
+      "sticky_minutes": 90,
+      "local_max_chars": 120,
+      "routes": {
+        "local": {
+          "provider": "hermes-ollama",
+          "fallbacks": [
+            "nvidia",
+            "openai"
+          ]
+        },
+        "nvidia": {
+          "provider": "hermes-nvidia",
+          "fallbacks": [
+            "openai"
+          ]
+        },
+        "openai": {
+          "provider": "hermes",
+          "fallbacks": []
+        }
+      },
+      "prefixes": {
+        "local": [
+          "/local",
+          "/本地"
+        ],
+        "nvidia": [
+          "/nvidia",
+          "/nv"
+        ],
+        "openai": [
+          "/openai",
+          "/技术"
+        ]
+      }
+    }
   },
   "prompts": {
     "routes_path": "prompt-routes.json"
+  },
+  "debug_database": {
+    "enabled": true,
+    "path": "data/debug.sqlite3"
+  },
+  "logging": {
+    "verbose": false
   },
   "web_search": {
     "enabled": false,

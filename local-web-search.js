@@ -1,7 +1,57 @@
+const fs = require("node:fs");
+const path = require("node:path");
+
+// 离线包在 browsers/darwin-<架构> 内置 Chromium；launchd 启动时没有 shell 环境变量，所以在这里指定。
+const bundledBrowsers = path.join(__dirname, "browsers", `darwin-${process.arch}`);
+if (!process.env.PLAYWRIGHT_BROWSERS_PATH && fs.existsSync(bundledBrowsers)) {
+  process.env.PLAYWRIGHT_BROWSERS_PATH = bundledBrowsers;
+}
+
 const { chromium } = require("playwright");
 
 const SUPPORTED_ENGINES = new Set(["bing", "baidu", "duckduckgo"]);
+// 空闲超过此时长后关闭共享的 Chromium，避免常驻占用内存。
+const BROWSER_IDLE_MS = 5 * 60_000;
 let searchQueue = Promise.resolve();
+let sharedBrowser = null;
+let browserIdleTimer = null;
+
+async function getBrowser() {
+  if (browserIdleTimer) {
+    clearTimeout(browserIdleTimer);
+    browserIdleTimer = null;
+  }
+  if (sharedBrowser?.isConnected()) return sharedBrowser;
+
+  const browser = await chromium.launch({
+    headless: true,
+    args: ["--disable-background-networking"]
+  });
+  browser.on("disconnected", () => {
+    if (sharedBrowser === browser) sharedBrowser = null;
+  });
+  sharedBrowser = browser;
+  return browser;
+}
+
+function scheduleBrowserIdleClose() {
+  if (browserIdleTimer) clearTimeout(browserIdleTimer);
+  browserIdleTimer = setTimeout(() => {
+    browserIdleTimer = null;
+    closeBrowser().catch(() => {});
+  }, BROWSER_IDLE_MS);
+  browserIdleTimer.unref?.();
+}
+
+async function closeBrowser() {
+  if (browserIdleTimer) {
+    clearTimeout(browserIdleTimer);
+    browserIdleTimer = null;
+  }
+  const browser = sharedBrowser;
+  sharedBrowser = null;
+  await browser?.close().catch(() => {});
+}
 
 function clampInteger(value, fallback, minimum, maximum) {
   const parsed = Number.parseInt(value, 10);
@@ -273,14 +323,11 @@ async function runSearch({ query, topn, max_results, source } = {}, overrides = 
     normalizedQuery,
     normalizeText(source, 30)
   );
-  let browser;
+  let context;
 
   try {
-    browser = await chromium.launch({
-      headless: true,
-      args: ["--disable-background-networking"]
-    });
-    const context = await browser.newContext({ locale: "zh-CN" });
+    const browser = await getBrowser();
+    context = await browser.newContext({ locale: "zh-CN" });
     const page = await context.newPage();
     page.setDefaultTimeout(config.timeoutMs);
     page.setDefaultNavigationTimeout(config.timeoutMs);
@@ -342,7 +389,8 @@ async function runSearch({ query, topn, max_results, source } = {}, overrides = 
       results
     };
   } finally {
-    await browser?.close().catch(() => {});
+    await context?.close().catch(() => {});
+    scheduleBrowserIdleClose();
   }
 }
 
@@ -357,6 +405,7 @@ function searchWeb(args, overrides) {
 
 module.exports = {
   buildSearchTarget,
+  closeBrowser,
   getSearchConfig,
   searchWeb
 };
