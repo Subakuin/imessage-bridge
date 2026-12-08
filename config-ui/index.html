@@ -136,7 +136,7 @@
               <label>AI service<select id="profile-select"></select><small>The saved connection that answers messages. Each service has its own address and key.</small></label>
               <label data-developer>Type<input id="provider-type" type="text" readonly><small>Connection type from the config file. Read-only.</small></label>
               <label data-developer>Display name<input id="provider-label" type="text"><small>The name shown in this page’s lists. It doesn’t rename the config file.</small></label>
-              <label>Model ID<input id="provider-model" type="text"><small>The exact model name sent to the service, e.g. gpt-4o or qwen2.5:14b.</small></label>
+              <label>Model ID<input id="provider-model" type="text"><small>Enter once per connection. The model ID saved by setup is loaded here automatically; the service name is not another model name.</small></label>
               <label class="span-two">API address (locked)<input id="provider-base-url" type="text" readonly aria-describedby="provider-url-help"><small id="provider-url-help">Can’t be changed here. To change it, run the command-line setup wizard.</small></label>
               <label data-developer>Max output tokens<input id="provider-max-tokens" type="number" min="1"><small>Upper limit on the length of one answer. Blank uses the service default.</small></label>
               <label data-developer>Timeout (ms)<input id="provider-timeout" type="number" min="1000"><small>How long to wait for an answer before giving up.</small></label>

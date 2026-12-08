@@ -3,7 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { runSetup, loadDraft, saveDraft, SetupCancelled, parseGroupNumbers, validateUrl, envWithProfile } = require('../setup-wizard');
+const { runSetup, loadDraft, saveDraft, SetupCancelled, parseGroupNumbers, validateUrl, providerProblems, envWithProfile } = require('../setup-wizard');
+const { initialize } = require('../scripts/offline-bootstrap');
+const { parseSetupArgs } = require('../scripts/setup');
+const { createSetupDemo, DEMO_GROUPS } = require('../setup-demo');
 const { queryGroupChats } = require('../chat-directory');
 
 const groups = [
@@ -31,17 +34,17 @@ function fixture(t, existing = false) {
   return root;
 }
 function scripted({ choices = {}, texts = {}, confirms = {} } = {}) {
-  const messages = [];
+  const messages = [], questions = [];
   const resolve = (map, key, fallback) => {
     if (!Object.hasOwn(map, key)) return fallback;
     const value = map[key];
     return typeof value === 'function' ? value(fallback) : Array.isArray(value) ? value.shift() : value;
   };
   return {
-    messages, say: message => messages.push(message),
-    async choose(label, options, fallback) { const value = resolve(choices, label, fallback); assert.ok(options.some(option => option.value === value), `Unknown choice: ${label}=${value}`); return value; },
-    async text(label, options = {}) { const value = resolve(texts, label, options.defaultValue || ''); const error = options.validate?.(value); assert.ok(!error, `${label}: ${error}`); return value; },
-    async confirm(label, fallback) { return resolve(confirms, label, fallback); }
+    messages, questions, say: message => messages.push(message),
+    async choose(label, options, fallback) { questions.push({ type: 'choose', label, fallback, options }); const value = resolve(choices, label, fallback); assert.ok(options.some(option => option.value === value), `Unknown choice: ${label}=${value}`); return value; },
+    async text(label, options = {}) { questions.push({ type: 'text', label, defaultValue: options.secret ? '[redacted]' : options.defaultValue, secret: options.secret === true }); const value = resolve(texts, label, options.defaultValue || ''); const error = options.validate?.(value); assert.ok(!error, `${label}: ${error}`); return value; },
+    async confirm(label, fallback) { questions.push({ type: 'confirm', label, fallback }); return resolve(confirms, label, fallback); }
   };
 }
 const read = (root, relative) => fs.readFileSync(path.join(root, relative), 'utf8');
@@ -50,7 +53,7 @@ const appAt = root => JSON.parse(read(root, 'config/app.json'));
 test('first setup writes AI and named group forwarding, masks secrets and leaves history untouched', async t => {
   const root = fixture(t);
   let queries = 0;
-  const ui = scripted({ choices: { '允许 AI 回复哪些群聊？': 'selected' },
+  const ui = scripted({ choices: { '允许 AI 回复哪些群聊？': 'selected', '如何设置转发？': 'add' },
     texts: { 'API 密钥': 'fixture-new-secret', 'API 接口地址（通常包含 /v1）': 'http://intranet.invalid:8642/v1', '群聊编号（支持多选，例如 1,3 或 1-3）': ['1', '1', '2,3'] },
     confirms: { '将 AI 回答自动发回 iMessage？': true, '开启消息转发总开关？': true, '确认保存以上设置？': true }
   });
@@ -139,7 +142,7 @@ test('a failed multi-file save rolls back previously replaced files', t => {
 
 for (const kind of ['ollama', 'compatible', 'qianfan']) test(`AI-only setup supports ${kind} without querying Messages`, async t => {
   const root = fixture(t);
-  const ui = scripted({ choices: { '使用哪一种 AI？': kind }, texts: { 'API 密钥': 'fixture-key', '千帆应用 ID': 'fixture-app' }, confirms: { '确认保存以上设置？': true } });
+  const ui = scripted({ choices: { '使用哪一种 AI？': kind }, texts: { 'API 密钥': 'fixture-key', '千帆应用 ID': 'fixture-app', 'API 接口地址（通常包含 /v1）': 'http://intranet.invalid/v1', '模型 ID（只填写一次）': 'fixture-model' }, confirms: { '确认保存以上设置？': true } });
   const result = await runSetup({ root, ui, section: 'ai', queryChats: async () => { throw new Error('must not query'); } });
   assert.equal(result.saved, true);
   const name = kind === 'compatible' ? 'openai-compatible' : kind;
@@ -197,4 +200,97 @@ test('legacy unrestricted group scope is preserved when accepting existing AI se
   const ui = scripted({ confirms: { '确认保存以上设置？': true } });
   await runSetup({ root, ui, section: 'ai', queryChats: async () => { throw new Error('must not query'); } });
   assert.equal(appAt(root).messages.group_scope, 'all');
+});
+
+test('simple first run only asks for the actual model once and skips optional receive and forwarding questions', async t => {
+  const root = fixture(t);
+  const ui = scripted({ choices: { '使用哪一种 AI？': 'compatible' }, texts: { 'API 接口地址（通常包含 /v1）': 'http://intranet.invalid/v1', '模型 ID（只填写一次）': 'my-model-v2', 'API 密钥': 'fixture-key' }, confirms: { '确认保存以上设置？': true } });
+  let queried = false;
+  await runSetup({ root, ui, queryChats: async () => { queried = true; throw new Error('must not query'); } });
+  const modelQuestions = ui.questions.filter(question => question.type === 'text' && /模型|名称|显示/.test(question.label));
+  assert.deepEqual(modelQuestions.map(question => question.label), ['模型 ID（只填写一次）']);
+  assert.equal(JSON.parse(read(root, 'config/providers/openai-compatible.json')).model, 'my-model-v2');
+  assert.equal(queried, false);
+  assert.equal(ui.questions.some(question => /关键词|白名单|启用这条|我自己|自定义默认/.test(question.label)), false);
+  assert.equal(appAt(root).messages.auto_reply, false);
+  assert.equal(appAt(root).forwarding.enabled, false);
+  assert.match(ui.messages.join('\n'), /模型 ID：my-model-v2/);
+});
+
+test('offline-generated empty credential templates require completion, not a false keep option', async t => {
+  const root = fixture(t);
+  initialize(root);
+  const ui = scripted({ texts: { 'API 密钥': 'demo-secret' }, confirms: { '确认保存以上设置？': true } });
+  await runSetup({ root, ui });
+  const choice = ui.questions.find(question => question.label === '使用哪一种 AI？');
+  assert.equal(choice.fallback, 'edit');
+  assert.equal(choice.options.some(option => option.value === 'keep'), false);
+  assert.equal(ui.questions.filter(question => question.label === '模型 ID（只填写一次）').length, 1);
+  assert.equal(JSON.parse(read(root, 'config/providers/hermes.json')).model, 'hermes-agent');
+  assert.match(ui.messages.join('\n'), /不是 Hermes 内部的 Qwen/);
+});
+
+test('rerun uses a complete saved connection without asking model, endpoint, alias or credentials again', async t => {
+  const root = fixture(t, true);
+  const ui = scripted({ confirms: { '确认保存以上设置？': true } });
+  await runSetup({ root, ui, section: 'ai', queryChats: async () => groups });
+  assert.equal(ui.questions.some(question => question.type === 'text' && /模型|接口地址|密钥|显示名称|配置方案名称/.test(question.label)), false);
+  assert.equal(JSON.parse(read(root, 'config/providers/hermes.json')).model, 'existing-model');
+});
+
+test('editing a custom profile preserves its identifier, label, secret and hidden provider fields', async t => {
+  const root = fixture(t, true);
+  fs.renameSync(path.join(root, 'config/providers/hermes.json'), path.join(root, 'config/providers/custom-gateway.json'));
+  const provider = JSON.parse(read(root, 'config/providers/custom-gateway.json'));
+  Object.assign(provider, { label: '现有内网连接', hermes_session_continuity: true, custom: { retain: true } });
+  fs.writeFileSync(path.join(root, 'config/providers/custom-gateway.json'), JSON.stringify(provider));
+  fs.writeFileSync(path.join(root, '.env'), 'AI_PROVIDER=custom-gateway\n');
+  const ui = scripted({ choices: { '使用哪一种 AI？': 'edit' }, texts: { '模型 ID（只填写一次）': 'changed-model' }, confirms: { '确认保存以上设置？': true } });
+  await runSetup({ root, ui, section: 'ai', queryChats: async () => groups });
+  const saved = JSON.parse(read(root, 'config/providers/custom-gateway.json'));
+  assert.equal(saved.model, 'changed-model');
+  assert.equal(saved.api_key, 'existing-secret');
+  assert.equal(saved.label, '现有内网连接');
+  assert.deepEqual(saved.custom, { retain: true });
+  assert.equal(read(root, '.env'), 'AI_PROVIDER=custom-gateway\n');
+  assert.equal(ui.questions.filter(question => /模型 ID/.test(question.label)).length, 1);
+});
+
+test('advanced setup separates profile identifier and display alias from the single actual model ID', async t => {
+  const root = fixture(t);
+  const ui = scripted({ texts: { '配置方案名称（文件标识，不是模型 ID）': 'hermes-lab', '显示名称（仅用于界面）': '实验室连接', '模型 ID（只填写一次）': 'lab-model', 'API 密钥': 'fixture-key' }, confirms: { '确认保存以上设置？': true } });
+  await runSetup({ root, ui, section: 'ai', advanced: true });
+  const saved = JSON.parse(read(root, 'config/providers/hermes-lab.json'));
+  assert.equal(saved.model, 'lab-model'); assert.equal(saved.label, '实验室连接');
+  assert.match(read(root, '.env'), /AI_PROVIDER=hermes-lab/);
+});
+
+test('turning off replies preserves existing scopes and trigger rules without asking to reconfigure them', async t => {
+  const root = fixture(t, true), before = appAt(root).messages;
+  const ui = scripted({ confirms: { '将 AI 回答自动发回 iMessage？': false, '确认保存以上设置？': true } });
+  await runSetup({ root, ui, section: 'ai', queryChats: async () => { throw new Error('must not query'); } });
+  assert.deepEqual(appAt(root).messages, { ...before, auto_reply: false });
+  assert.equal(ui.questions.some(question => question.label === '允许 AI 回复哪些群聊？'), false);
+});
+
+test('a template is not complete when it has an example model, endpoint or API key placeholder', () => {
+  assert.equal(providerProblems({ type: 'ollama', model: 'local-model', url: 'http://127.0.0.1:11434' }).length, 0);
+  assert.equal(providerProblems({ type: 'openai-compatible', model: 'provider/model-name', base_url: 'https://your-provider.example.com/v1', api_key: 'replace-with-key' }).length, 3);
+});
+
+test('setup CLI accepts optional flags in either order and rejects invalid or repeated flags', () => {
+  assert.deepEqual(parseSetupArgs(['--demo', '--section', 'ai', '--advanced']), { section: 'ai', demo: true, advanced: true });
+  for (const args of [['--section'], ['--section', 'missing'], ['--advanced', '--advanced'], ['--demo', '--section', 'forwarding'], ['--unknown']]) assert.throws(() => parseSetupArgs(args));
+});
+
+test('demo uses only example templates, mocked chats and a temporary config which is cleaned after use', async () => {
+  const demo = createSetupDemo();
+  try {
+    assert.deepEqual(await demo.queryChats(), DEMO_GROUPS);
+    assert.equal(fs.existsSync(path.join(demo.root, '.env')), false);
+    const ui = scripted({ texts: { 'API 密钥': 'demo-key' }, confirms: { '确认保存以上设置？': true } });
+    await runSetup({ root: demo.root, ui, queryChats: demo.queryChats });
+    assert.equal(JSON.parse(read(demo.root, 'config/providers/hermes.json')).api_key, 'demo-key');
+  } finally { demo.cleanup(); demo.cleanup(); }
+  assert.equal(fs.existsSync(demo.root), false);
 });

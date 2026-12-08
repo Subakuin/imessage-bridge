@@ -235,7 +235,7 @@
     "Display name": "显示名称",
     "The name shown in this page’s lists. It doesn’t rename the config file.": "本页列表中显示的名称，不会重命名配置文件。",
     "Model ID": "模型 ID",
-    "The exact model name sent to the service, e.g. gpt-4o or qwen2.5:14b.": "发给服务的准确模型名称，例如 gpt-4o 或 qwen2.5:14b。",
+    "Enter once per connection. The model ID saved by setup is loaded here automatically; the service name is not another model name.": "每个连接只需填写一次。向导保存的模型 ID 会自动加载到这里；服务名称不是另一个模型名称。",
     "API address (locked)": "API 地址（已锁定）",
     "Can’t be changed here. To change it, run the command-line setup wizard.": "不能在这里修改。如需更改，请运行命令行配置向导。",
     "Max output tokens": "最大输出 token 数",

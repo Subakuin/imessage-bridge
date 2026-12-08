@@ -9,6 +9,7 @@
   "scripts": {
     "start": "node bridge.js",
     "setup": "node scripts/setup.js",
+    "setup:demo": "node scripts/setup.js --demo",
     "hermes:setup": "node scripts/setup-hermes.js",
     "pack:offline": "node scripts/build-offline.js",
     "pack:hermes": "node scripts/build-hermes-kit.js",
