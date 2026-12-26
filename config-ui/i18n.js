@@ -351,6 +351,7 @@
     "Debug database": "调试数据库",
     "Debug records saved per sender.": "按发送者保存的调试记录。",
     "imsg executable": "imsg 可执行文件",
+    "Blank uses the bundled vendor/imsg/imsg": "留空则使用项目自带的 vendor/imsg/imsg",
     "RPC timeout (ms)": "RPC 超时（毫秒）",
     "Watch debounce (ms)": "监听防抖（毫秒）",
     "Watch buffer size": "监听缓冲区大小",

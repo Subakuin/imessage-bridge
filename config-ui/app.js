@@ -539,7 +539,8 @@ function renderRuntimeFields() {
       return `<label class="switch-row"><span><strong>${label}</strong><small>${switchDescriptions[key]}</small></span><input ${attributes} type="checkbox" ${value ? 'checked' : ''}></label>`;
     }
     const type = ['command', 'path', 'engine'].includes(key) ? 'text' : 'number';
-    return `<label${['command', 'path'].includes(key) ? ' class="span-two"' : ''}>${label}<input ${attributes} type="${type}" value="${escapeHtml(value ?? '')}"></label>`;
+    const placeholder = key === 'command' ? ' placeholder="Blank uses the bundled vendor/imsg/imsg"' : '';
+    return `<label${['command', 'path'].includes(key) ? ' class="span-two"' : ''}>${label}<input ${attributes} type="${type}" value="${escapeHtml(value ?? '')}"${placeholder}></label>`;
   };
   $('#runtime-fields').innerHTML = groups.map(([group, title, description]) => {
     const fields = runtimeFields.filter(([fieldGroup]) => fieldGroup === group);

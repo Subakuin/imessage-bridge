@@ -208,6 +208,7 @@ test('developer mode is remembered, preserves edits, and reveals raw configurati
   assert.equal(saved[0].app.forwarding.routes[0].source_group_name, '自定义来源名');
   await page.locator('#developer-mode').check();
   await page.locator('.tab[data-panel="advanced"]').click();
+  assert.match(await page.locator('[data-runtime-key="command"]').getAttribute('placeholder'), /vendor\/imsg\/imsg/);
   const app = JSON.parse(await page.locator('#app-json').inputValue());
   app.imsg.reconnect_delay_ms = 25000;
   await page.locator('#app-json').fill(JSON.stringify(app));

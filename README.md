@@ -782,9 +782,17 @@ chmod 600 config/providers/hermes.json
 "command": "./vendor/imsg/imsg"
 ```
 
+也可以把 `command` 留空：Bridge 会使用自带的 `vendor/imsg/imsg`；该文件不存在时才从 `PATH` 查找 `imsg`。
+
 ### 无法读取 `chat.db`
 
-授予完全磁盘访问权限，然后完全退出并重新打开当前终端。
+日志反复出现“将在 5000 ms 后重连 imsg RPC”时，先看 `bridge.error.log`。
+若提示需要 Full Disk Access，按启动方式授予完全磁盘访问权限：
+
+- **后台服务（包括双击 `启动.command`）**：授权实际运行的 Node，通常是 `runtime/node-darwin-<架构>/bin/node`。只授权终端无效。错误日志会给出完整路径。
+- **在终端运行 `npm start`**：授权当前终端应用，然后完全退出并重新打开。
+
+后台服务和 `npm start` 不要同时运行，否则同一条消息可能回复两次。
 
 ### 可以接收但不能发送
 
@@ -799,10 +807,14 @@ curl http://127.0.0.1:11434/api/tags
 
 ### Hermes 连接失败
 
+日志提示“无法连接 Hermes … ECONNREFUSED”时，说明消息已收到，但 Hermes 网关没有运行，所以不会回复。
+
 ```bash
-hermes gateway
+hermes gateway run
 curl http://127.0.0.1:8642/health
 ```
+
+由其他 Hermes 程序临时拉起的网关空闲 10 分钟后会自动退出。需要长期自动回复时，运行 `hermes gateway install` 安装为后台服务。
 
 检查 `hermes.json` 的 `api_key` 是否与 Hermes `API_SERVER_KEY` 一致。
 
@@ -821,6 +833,7 @@ curl http://127.0.0.1:8642/health
 | `config-loader.js` | 安全加载选中的 JSON 配置 |
 | `bridge.js` | 消息过滤、模型调用和回复主逻辑 |
 | `imsg-rpc.js` | `imsg rpc` JSON-RPC 封装 |
+| `connection-diagnostics.js` | 权限与模型服务连接失败的排查提示 |
 | `local-web-search.js` | Playwright 本地搜索 |
 | `scripts/migrate-env-config.js` | 从旧 `.env` 迁移到新配置结构 |
 | `vendor/imsg/` | 项目内置 `imsg` |
