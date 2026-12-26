@@ -5,6 +5,7 @@ const dotenv = require("dotenv");
 const { closeBrowser, searchWeb } = require("./local-web-search");
 const { formatForIMessage } = require("./imessage-format");
 const { ImsgRpcClient } = require("./imsg-rpc");
+const { describeFetchError, fullDiskAccessHint } = require("./connection-diagnostics");
 const { loadProviderConfig, loadRuntimeConfig } = require("./config-loader");
 const { createModelRouter } = require("./model-routing");
 const { BUILTIN_SYSTEM_PROMPT, createPromptRouter } = require("./prompt-routing");
@@ -1091,7 +1092,7 @@ async function ollamaChatRequest(messages, think) {
       throw new Error(`Ollama 调用超时（${OLLAMA_TIMEOUT_MS} ms）`);
     }
 
-    throw error;
+    throw describeFetchError(error, { label: "Ollama", url: OLLAMA_CHAT_URL });
   } finally {
     clearTimeout(timeout);
   }
@@ -1267,7 +1268,10 @@ async function openAiCompatibleChatRequest(
         `OpenAI-compatible 调用超时（${providerRuntime.timeoutMs} ms）`
       );
     }
-    throw error;
+    throw describeFetchError(error, {
+      label: providerRuntime.label || providerRuntime.name,
+      url: providerRuntime.chatUrl
+    });
   } finally {
     clearTimeout(timeout);
     abortSignal?.removeEventListener("abort", externalAbortHandler);
@@ -2096,7 +2100,7 @@ async function connectImsg() {
     );
   } catch (error) {
     console.error(
-      `imsg RPC 启动失败：${error.message}。请确认已安装 imsg，并授予当前终端完全磁盘访问权限。`
+      `imsg RPC 启动失败：${error.message}。${fullDiskAccessHint()}。`
     );
     await imsgClient.stop();
     scheduleImsgReconnect();
