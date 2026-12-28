@@ -78,6 +78,7 @@
               <label class="switch-row"><span><strong>Include my messages</strong><small>Messages you send yourself are added as context for the next AI reply. They never trigger a reply.</small></span><input id="include-own" type="checkbox"></label>
               <label class="switch-row"><span><strong>Interrupt on new message</strong><small>If a new message arrives while the AI is still answering, it stops and answers both together.</small></span><input id="interrupt" type="checkbox"></label>
               <label class="switch-row"><span><strong>Plain-text cleanup</strong><small>Removes Markdown symbols so replies read cleanly in iMessage. Turn off to keep code indentation and formatting.</small></span><input id="plain-text" type="checkbox"></label>
+              <label class="switch-row"><span><strong>Send code separately</strong><small>Each fenced code block goes out as its own message without the reply prefix, so it can be copied whole.</small></span><input id="split-code" type="checkbox"></label>
               <label class="switch-row"><span><strong>Native threaded replies</strong><small>In group chats, reply under the message that asked. Needs SIP off and “imsg launch”; otherwise a normal message is sent.</small></span><input id="native-reply" type="checkbox"></label>
             </div>
           </article>

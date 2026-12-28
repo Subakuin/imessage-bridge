@@ -539,7 +539,8 @@ function renderRuntimeFields() {
       return `<label class="switch-row"><span><strong>${label}</strong><small>${switchDescriptions[key]}</small></span><input ${attributes} type="checkbox" ${value ? 'checked' : ''}></label>`;
     }
     const type = ['command', 'path', 'engine'].includes(key) ? 'text' : 'number';
-    return `<label${['command', 'path'].includes(key) ? ' class="span-two"' : ''}>${label}<input ${attributes} type="${type}" value="${escapeHtml(value ?? '')}"></label>`;
+    const placeholder = key === 'command' ? ' placeholder="Blank uses the bundled vendor/imsg/imsg"' : '';
+    return `<label${['command', 'path'].includes(key) ? ' class="span-two"' : ''}>${label}<input ${attributes} type="${type}" value="${escapeHtml(value ?? '')}"${placeholder}></label>`;
   };
   $('#runtime-fields').innerHTML = groups.map(([group, title, description]) => {
     const fields = runtimeFields.filter(([fieldGroup]) => fieldGroup === group);
@@ -757,6 +758,7 @@ function populateForms() {
   $("#include-own").checked = messages.include_own_messages !== false;
   $("#interrupt").checked = messages.interrupt_on_new_message === true;
   $("#plain-text").checked = messages.plain_text === true;
+  $("#split-code").checked = messages.split_code_blocks === true;
   $("#native-reply").checked = nativeReply.enabled === true;
   $("#forwarding-enabled").checked = forwarding.enabled === true;
   $("#forwarding-template").value = forwarding.template || defaultForwardTemplate;
@@ -813,6 +815,7 @@ function collectForms() {
   messages.include_own_messages = $("#include-own").checked;
   messages.interrupt_on_new_message = $("#interrupt").checked;
   messages.plain_text = $("#plain-text").checked;
+  messages.split_code_blocks = $("#split-code").checked;
   nativeReply.enabled = $("#native-reply").checked;
   forwarding.enabled = $("#forwarding-enabled").checked;
   forwarding.template = $("#forwarding-template").value;
