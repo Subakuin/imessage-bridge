@@ -428,7 +428,7 @@ test('overview separates stopped runtime from enabled configuration and summariz
   assert.deepEqual(serviceActions, []); assert.equal(saved.length, 0);
 });
 
-test('overview live configuration edits are marked unsaved and navigation does not apply them', async t => {
+test('overview live configuration edits are marked unsaved, navigation does not apply them, and saving does', async t => {
   const { page, saved } = await open(t);
   await page.locator('.tab[data-panel="messages"]').click();
   await page.locator('#auto-reply').check();
@@ -439,6 +439,11 @@ test('overview live configuration edits are marked unsaved and navigation does n
   assert.equal(await page.locator('.panel.active').getAttribute('data-panel'), 'messages');
   assert.equal(await page.locator('#auto-reply').isChecked(), true);
   assert.equal(saved.length, 0);
+  assert.equal(await page.locator('#split-code').isChecked(), false);
+  await page.locator('#split-code').check();
+  await page.locator('#save-button').click();
+  await page.waitForFunction(() => document.querySelector('#save-state').textContent === 'Saved');
+  assert.equal(saved[0].app.messages.split_code_blocks, true);
 });
 
 test('overview reports status errors without claiming the service is stopped or connected', async t => {

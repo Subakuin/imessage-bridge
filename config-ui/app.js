@@ -758,6 +758,7 @@ function populateForms() {
   $("#include-own").checked = messages.include_own_messages !== false;
   $("#interrupt").checked = messages.interrupt_on_new_message === true;
   $("#plain-text").checked = messages.plain_text === true;
+  $("#split-code").checked = messages.split_code_blocks === true;
   $("#native-reply").checked = nativeReply.enabled === true;
   $("#forwarding-enabled").checked = forwarding.enabled === true;
   $("#forwarding-template").value = forwarding.template || defaultForwardTemplate;
@@ -814,6 +815,7 @@ function collectForms() {
   messages.include_own_messages = $("#include-own").checked;
   messages.interrupt_on_new_message = $("#interrupt").checked;
   messages.plain_text = $("#plain-text").checked;
+  messages.split_code_blocks = $("#split-code").checked;
   nativeReply.enabled = $("#native-reply").checked;
   forwarding.enabled = $("#forwarding-enabled").checked;
   forwarding.template = $("#forwarding-template").value;

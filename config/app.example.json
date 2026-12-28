@@ -13,6 +13,7 @@
     "auto_reply": false,
     "reply_prefix": "[AI助手]",
     "plain_text": true,
+    "split_code_blocks": false,
     "include_own_messages": true,
     "interrupt_on_new_message": true,
     "merge_window_ms": 1500,
