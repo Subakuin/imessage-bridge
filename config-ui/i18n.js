@@ -118,6 +118,8 @@
     "If a new message arrives while the AI is still answering, it stops and answers both together.": "AI 还在回答时收到新消息，会停下来把两条合并后一起回答。",
     "Plain-text cleanup": "纯文本整理",
     "Removes Markdown symbols so replies read cleanly in iMessage. Turn off to keep code indentation and formatting.": "去掉 Markdown 符号，让回复在 iMessage 里更易读。需要保留代码缩进和格式时关闭。",
+    "Send code separately": "代码单独发送",
+    "Each fenced code block goes out as its own message without the reply prefix, so it can be copied whole.": "每段带围栏的代码单独发成一条消息，不带回复前缀，可以整条复制。",
     "Native threaded replies": "原生引用回复",
     "In group chats, reply under the message that asked. Needs SIP off and “imsg launch”; otherwise a normal message is sent.": "在群聊中直接引用提问的那条消息来回复。需要关闭 SIP 并运行过 “imsg launch”，否则发送普通消息。",
     "Direct message allowlist": "单聊白名单",

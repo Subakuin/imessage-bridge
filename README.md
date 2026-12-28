@@ -252,6 +252,7 @@ npm run migrate:config
     "auto_reply": false,
     "reply_prefix": "[AI助手]",
     "plain_text": true,
+    "split_code_blocks": false,
     "include_own_messages": true,
     "interrupt_on_new_message": true,
     "merge_window_ms": 1500,
@@ -301,6 +302,9 @@ npm run migrate:config
 - 首次启动保持 `auto_reply: false`。
 - 启用单聊时填写 `allowed_direct_users`；空数组表示允许所有单聊。
 - 启用群聊回复时填写明确的 `target_chat_guid`；留空表示不限制群聊。
+
+`split_code_blocks: true` 时，回答中用 ``` 围栏包裹的代码会单独发成一条消息：去掉围栏，保留缩进和空行，不带
+`reply_prefix`，方便整条复制。代码前总会先发一条带前缀的说明。提示词需要让模型用围栏包裹代码。
 
 查找会话 GUID：
 
@@ -834,6 +838,7 @@ curl http://127.0.0.1:8642/health
 | `bridge.js` | 消息过滤、模型调用和回复主逻辑 |
 | `imsg-rpc.js` | `imsg rpc` JSON-RPC 封装 |
 | `connection-diagnostics.js` | 权限与模型服务连接失败的排查提示 |
+| `reply-parts.js` | 拆分说明与代码、识别 Bridge 自己发出的内容 |
 | `local-web-search.js` | Playwright 本地搜索 |
 | `scripts/migrate-env-config.js` | 从旧 `.env` 迁移到新配置结构 |
 | `vendor/imsg/` | 项目内置 `imsg` |
