@@ -181,19 +181,30 @@ npm run setup
 
 也可双击项目根目录的 `首次配置.command`，或运行 `imessage-hermes-bridge setup`。离线包中可运行 `./setup.command`；双击 `install.command` 时，交互式终端会先检查环境再进入此向导。
 
-向导依次设置：
+普通向导依次设置：
 
-- AI：Hermes、Ollama、OpenAI 兼容接口或千帆，方案名称、接口地址、模型、密钥。
-- 接收与触发：是否自动回复、允许哪些群聊、触发关键词、是否允许单聊及白名单。
-- 转发：读取群名称后按编号多选来源和目标，例如 `1,3` 或 `1-3`；支持新增、编辑、关闭规则，并设置我方消息和默认模板。
+- 连接 AI：选择 Hermes、Ollama、OpenAI 兼容接口或千帆，填写地址、**一次模型 ID**及密钥。配置方案名和界面显示名自动生成或沿用，不再反复填写；想自定义时使用 `--advanced`。Hermes 此处填写 Gateway 对外暴露的模型 ID（默认 `hermes-agent`），而非 Hermes 内部使用的 Qwen 等底层模型名。
+- 回复范围：先决定是否将 AI 回答发回 iMessage。不开启则跳过接收与触发问题，已有规则保留；开启后按群名称勾选（终端中输入编号）、设置关键词和单聊白名单。默认触发词同时适用于群聊和单聊，专属规则优先。
+- 群聊转发：默认回车跳过，不会强制读取 Messages 或新增规则；需要时选择“添加”，按编号多选来源和目标，例如 `1,3` 或 `1-3`。转发独立于 AI，启用后不需要 @AI；我方消息、默认模板等细节放入高级模式。
+- 保存前确认：展示一次配置摘要，模型不再重填；网页自动读取这份配置，无需再次输入模型 ID。摘要不显示密钥。确认后只保存配置，不启动后台。
 
-已有配置可选择保留。密钥不回显，回车保留已配置的值；保存前显示摘要并再次确认，默认不保存。确认前不会创建配置文件，Ctrl+C 或拒绝确认可退出；不自动调用 AI、发送消息、安装或重启服务。读取群聊可能触发 macOS Messages 授权，AppleScript 不可用时自动尝试数据库；仍失败时可重试、跳过或手动填写 GUID。
+已有完整连接默认沿用，不再询问地址、模型或密钥；也可选“修改 / 补齐当前连接”。离线初始化产生的空密钥模板或示例占位符不视为已完成配置，会进入补齐流程。修改现有自定义连接时保留配置文件标识、显示名及其他未编辑字段。密钥不回显，回车保留已配置的值；保存前显示摘要并再次确认，默认不保存。确认前不会创建真实配置文件，Ctrl+C 或拒绝确认可退出；不自动调用 AI、发送消息、安装或重启服务。读取群聊可能触发 macOS Messages 授权，AppleScript 不可用时自动尝试数据库；仍失败时可重试、跳过或手动填写 GUID。
+
+想先体验流程而不碰真实配置：
+
+```bash
+npm run setup:demo
+# 或 node scripts/setup.js --demo
+```
+
+演示使用独立临时目录和三个模拟群聊，只复制安全示例模板；不访问真实配置、Messages、模型或系统服务。请不要填真实密钥，输入 `demo-key` 即可。可实际点击确认保存，文件也只写在临时目录，正常退出 / Ctrl+C 后自动清理；强行结束进程可能留下临时目录，演示密钥同样不应使用真实凭据。演示不是连接测试；真实部署仍需验证目标机授权及接口连通性。
 
 可以只修改一个栏目：
 
 ```bash
 npm run setup -- --section ai
 npm run setup -- --section forwarding
+npm run setup -- --advanced
 npm run setup -- --help
 ```
 
@@ -241,6 +252,7 @@ npm run migrate:config
     "auto_reply": false,
     "reply_prefix": "[AI助手]",
     "plain_text": true,
+    "split_code_blocks": false,
     "include_own_messages": true,
     "interrupt_on_new_message": true,
     "merge_window_ms": 1500,
@@ -290,6 +302,9 @@ npm run migrate:config
 - 首次启动保持 `auto_reply: false`。
 - 启用单聊时填写 `allowed_direct_users`；空数组表示允许所有单聊。
 - 启用群聊回复时填写明确的 `target_chat_guid`；留空表示不限制群聊。
+
+`split_code_blocks: true` 时，回答中用 ``` 围栏包裹的代码会单独发成一条消息：去掉围栏，保留缩进和空行，不带
+`reply_prefix`，方便整条复制。代码前总会先发一条带前缀的说明。提示词需要让模型用围栏包裹代码。
 
 查找会话 GUID：
 
@@ -771,9 +786,17 @@ chmod 600 config/providers/hermes.json
 "command": "./vendor/imsg/imsg"
 ```
 
+也可以把 `command` 留空：Bridge 会使用自带的 `vendor/imsg/imsg`；该文件不存在时才从 `PATH` 查找 `imsg`。
+
 ### 无法读取 `chat.db`
 
-授予完全磁盘访问权限，然后完全退出并重新打开当前终端。
+日志反复出现“将在 5000 ms 后重连 imsg RPC”时，先看 `bridge.error.log`。
+若提示需要 Full Disk Access，按启动方式授予完全磁盘访问权限：
+
+- **后台服务（包括双击 `启动.command`）**：授权实际运行的 Node，通常是 `runtime/node-darwin-<架构>/bin/node`。只授权终端无效。错误日志会给出完整路径。
+- **在终端运行 `npm start`**：授权当前终端应用，然后完全退出并重新打开。
+
+后台服务和 `npm start` 不要同时运行，否则同一条消息可能回复两次。
 
 ### 可以接收但不能发送
 
@@ -788,10 +811,14 @@ curl http://127.0.0.1:11434/api/tags
 
 ### Hermes 连接失败
 
+日志提示“无法连接 Hermes … ECONNREFUSED”时，说明消息已收到，但 Hermes 网关没有运行，所以不会回复。
+
 ```bash
-hermes gateway
+hermes gateway run
 curl http://127.0.0.1:8642/health
 ```
+
+由其他 Hermes 程序临时拉起的网关空闲 10 分钟后会自动退出。需要长期自动回复时，运行 `hermes gateway install` 安装为后台服务。
 
 检查 `hermes.json` 的 `api_key` 是否与 Hermes `API_SERVER_KEY` 一致。
 
@@ -810,6 +837,8 @@ curl http://127.0.0.1:8642/health
 | `config-loader.js` | 安全加载选中的 JSON 配置 |
 | `bridge.js` | 消息过滤、模型调用和回复主逻辑 |
 | `imsg-rpc.js` | `imsg rpc` JSON-RPC 封装 |
+| `connection-diagnostics.js` | 权限与模型服务连接失败的排查提示 |
+| `reply-parts.js` | 拆分说明与代码、识别 Bridge 自己发出的内容 |
 | `local-web-search.js` | Playwright 本地搜索 |
 | `scripts/migrate-env-config.js` | 从旧 `.env` 迁移到新配置结构 |
 | `vendor/imsg/` | 项目内置 `imsg` |

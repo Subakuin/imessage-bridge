@@ -5,6 +5,8 @@ const dotenv = require("dotenv");
 const { closeBrowser, searchWeb } = require("./local-web-search");
 const { formatForIMessage } = require("./imessage-format");
 const { ImsgRpcClient } = require("./imsg-rpc");
+const { buildReplyMessages, createSentTextTracker } = require("./reply-parts");
+const { describeFetchError, fullDiskAccessHint } = require("./connection-diagnostics");
 const { loadProviderConfig, loadRuntimeConfig } = require("./config-loader");
 const { createModelRouter } = require("./model-routing");
 const { BUILTIN_SYSTEM_PROMPT, createPromptRouter } = require("./prompt-routing");
@@ -242,6 +244,7 @@ const OLLAMA_MAX_TOOL_ROUNDS = configNumber(
 );
 const WEB_SEARCH_ENABLED = configBoolean(WEB_SEARCH_CONFIG.enabled, false);
 const IMESSAGE_PLAIN_TEXT = configBoolean(MESSAGE_CONFIG.plain_text, true);
+const SPLIT_CODE_BLOCKS = configBoolean(MESSAGE_CONFIG.split_code_blocks, false);
 const DEFAULT_SYSTEM_PROMPT =
   String(MODEL_CONFIG.system_prompt || "").trim() ||
   BUILTIN_SYSTEM_PROMPT;
@@ -334,6 +337,7 @@ if (CHECK_CONFIG_ONLY) {
 }
 console.log(`自动回复：${AUTO_REPLY ? "开启" : "关闭"}`);
 console.log(`iMessage 纯文本整理：${IMESSAGE_PLAIN_TEXT ? "开启" : "关闭"}`);
+console.log(`代码单独发送：${SPLIT_CODE_BLOCKS ? "开启" : "关闭"}`);
 console.log(`纳入我方手动消息：${INCLUDE_OWN_MESSAGES ? "开启" : "关闭"}`);
 console.log(`新消息打断生成：${INTERRUPT_ON_NEW_MESSAGE ? "开启" : "关闭"}`);
 console.log(`连续消息合并窗口：${MESSAGE_MERGE_WINDOW_MS} ms`);
@@ -398,6 +402,7 @@ console.log("iMessage 发送方式：imsg RPC / Messages.app AppleScript");
 const MAX_REMEMBERED_MESSAGE_IDS = 5000;
 const processedMessageIds = new Set();
 const sentBridgeMessageIds = new Set();
+const sentBridgeTexts = createSentTextTracker();
 
 function rememberMessageId(ids, id) {
   ids.delete(id);
@@ -1091,7 +1096,7 @@ async function ollamaChatRequest(messages, think) {
       throw new Error(`Ollama 调用超时（${OLLAMA_TIMEOUT_MS} ms）`);
     }
 
-    throw error;
+    throw describeFetchError(error, { label: "Ollama", url: OLLAMA_CHAT_URL });
   } finally {
     clearTimeout(timeout);
   }
@@ -1267,7 +1272,10 @@ async function openAiCompatibleChatRequest(
         `OpenAI-compatible 调用超时（${providerRuntime.timeoutMs} ms）`
       );
     }
-    throw error;
+    throw describeFetchError(error, {
+      label: providerRuntime.label || providerRuntime.name,
+      url: providerRuntime.chatUrl
+    });
   } finally {
     clearTimeout(timeout);
     abortSignal?.removeEventListener("abort", externalAbortHandler);
@@ -1621,6 +1629,7 @@ async function sendIMessage(message, text, debug = {}) {
     !message.is_from_me &&
     Boolean(replyToGuid);
   let result;
+  sentBridgeTexts.remember(message.chat_guid, text);
 
   if (shouldUseNativeGroupReply) {
     try {
@@ -1751,7 +1760,9 @@ async function handleNewMessage(message, { abortSignal = null } = {}) {
     }
 
     const rawAnswer = getModelAnswer(modelResult);
-    const answer = IMESSAGE_PLAIN_TEXT
+    // Cleanup would strip the fences and collapse code indentation, so when
+    // splitting it runs on the text parts only.
+    const answer = IMESSAGE_PLAIN_TEXT && !SPLIT_CODE_BLOCKS
       ? formatForIMessage(rawAnswer)
       : rawAnswer;
 
@@ -1810,17 +1821,25 @@ async function handleNewMessage(message, { abortSignal = null } = {}) {
       return;
     }
 
-    const reply = `${REPLY_PREFIX}\n${answer}`;
-
-    console.log("正在通过 imsg RPC 发送 iMessage 回复...");
-    const sendResult = await sendIMessage(message, reply, {
-      eventType: "answer",
-      promptRoute: promptRoute.name,
-      status: "completed"
+    const replies = buildReplyMessages(answer, {
+      prefix: REPLY_PREFIX,
+      splitCode: SPLIT_CODE_BLOCKS,
+      formatText: IMESSAGE_PLAIN_TEXT && SPLIT_CODE_BLOCKS ? formatForIMessage : undefined
     });
 
-    console.log("========== iMessage 已发送 ==========");
-    logPayload(sendResult);
+    console.log("正在通过 imsg RPC 发送 iMessage 回复...");
+    // One at a time: the explanation must arrive before its code.
+    for (const [index, reply] of replies.entries()) {
+      const sendResult = await sendIMessage(message, reply.text, {
+        eventType: "answer",
+        promptRoute: promptRoute.name,
+        status: "completed",
+        metadata: { part: index + 1, parts: replies.length, part_type: reply.type }
+      });
+
+      console.log("========== iMessage 已发送 ==========");
+      logPayload(sendResult);
+    }
   } catch (error) {
     recordDebug(message.sender, {
       eventType: error.interrupted ? "model_interrupted" : "error",
@@ -1958,7 +1977,8 @@ async function enqueueMessage(payload) {
       message,
       [REPLY_PREFIX, "[转发自 "],
       sentBridgeMessageIds
-    )
+    ) ||
+    sentBridgeTexts.has(message.chat_guid, message.text)
   ) {
     console.log("跳过：Bridge 自己发出的 AI 回复");
     return;
@@ -2096,7 +2116,7 @@ async function connectImsg() {
     );
   } catch (error) {
     console.error(
-      `imsg RPC 启动失败：${error.message}。请确认已安装 imsg，并授予当前终端完全磁盘访问权限。`
+      `imsg RPC 启动失败：${error.message}。${fullDiskAccessHint()}。`
     );
     await imsgClient.stop();
     scheduleImsgReconnect();

@@ -7,6 +7,8 @@ const path = require('node:path');
 const { chromium } = require('playwright');
 const { createPromptRouter, validatePromptRoutes } = require('../prompt-routing');
 const promptLibrary = require('../config-ui/prompt-library-core');
+const { runSetup } = require('../setup-wizard');
+const { createSetupDemo } = require('../setup-demo');
 let browser, server, origin;
 const chats = [
   { guid: 'iMessage;+;Manufacturing', name: '制造工作群', is_group: true, participant_count: 8 },
@@ -105,6 +107,39 @@ async function open(t, { config = fixture(), appleFail = false, allFail = false,
   return { page, saved, savedFiles, previews, serviceActions, setService: value => { service = value; } };
 }
 
+test('first-run wizard model is loaded into the web page without entering it or a display name again', async t => {
+  const demo = createSetupDemo();
+  t.after(() => demo.cleanup());
+  let modelInputs = 0;
+  await runSetup({ root: demo.root, queryChats: demo.queryChats, ui: {
+    say() {},
+    async choose(label, choices, fallback) { return fallback; },
+    async confirm(label, fallback) { return label === '确认保存以上设置？' ? true : fallback; },
+    async text(label, options = {}) {
+      if (label === 'API 密钥') return 'demo-key';
+      if (label === '模型 ID（只填写一次）') { modelInputs++; return 'hermes-demo'; }
+      return options.defaultValue || '';
+    }
+  } });
+  const config = fixture();
+  config.app = JSON.parse(fs.readFileSync(path.join(demo.root, 'config/app.json')));
+  config.provider = JSON.parse(fs.readFileSync(path.join(demo.root, 'config/providers/hermes.json')));
+  config.profile = 'hermes'; config.profiles = ['hermes']; config.profile_labels = { hermes: config.provider.label };
+  const { page, saved, serviceActions } = await open(t, { config, initialService: { installed: false, loaded: false, running: false, matchesProject: null, detail: 'fixture stopped' } });
+  await page.locator('.tab[data-panel="model"]').click();
+  assert.equal(modelInputs, 1);
+  assert.equal(await page.locator('#provider-model').inputValue(), 'hermes-demo');
+  assert.equal(await page.locator('#provider-label').isVisible(), false);
+  assert.equal(await page.locator('#profile-select option:checked').innerText(), 'Hermes Agent Gateway');
+  assert.equal(await page.locator('#save-state').innerText(), 'Saved');
+  assert.equal(saved.length, 0);
+  assert.deepEqual(serviceActions, []);
+  await page.locator('[data-lang="zh"]').click();
+  assert.match(await page.locator('.panel[data-panel="model"]').innerText(), /每个连接只需填写一次/);
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.screenshot({ path: '/private/tmp/imessage-bridge-setup-model.png', fullPage: true });
+});
+
 test('basic forwarding uses group names, multi-selection, and retains exact identifiers and hidden options', async t => {
   const { page, saved } = await open(t);
   assert.equal(await page.locator('#developer-mode').isChecked(), false);
@@ -173,6 +208,7 @@ test('developer mode is remembered, preserves edits, and reveals raw configurati
   assert.equal(saved[0].app.forwarding.routes[0].source_group_name, '自定义来源名');
   await page.locator('#developer-mode').check();
   await page.locator('.tab[data-panel="advanced"]').click();
+  assert.match(await page.locator('[data-runtime-key="command"]').getAttribute('placeholder'), /vendor\/imsg\/imsg/);
   const app = JSON.parse(await page.locator('#app-json').inputValue());
   app.imsg.reconnect_delay_ms = 25000;
   await page.locator('#app-json').fill(JSON.stringify(app));
@@ -392,7 +428,7 @@ test('overview separates stopped runtime from enabled configuration and summariz
   assert.deepEqual(serviceActions, []); assert.equal(saved.length, 0);
 });
 
-test('overview live configuration edits are marked unsaved and navigation does not apply them', async t => {
+test('overview live configuration edits are marked unsaved, navigation does not apply them, and saving does', async t => {
   const { page, saved } = await open(t);
   await page.locator('.tab[data-panel="messages"]').click();
   await page.locator('#auto-reply').check();
@@ -403,6 +439,11 @@ test('overview live configuration edits are marked unsaved and navigation does n
   assert.equal(await page.locator('.panel.active').getAttribute('data-panel'), 'messages');
   assert.equal(await page.locator('#auto-reply').isChecked(), true);
   assert.equal(saved.length, 0);
+  assert.equal(await page.locator('#split-code').isChecked(), false);
+  await page.locator('#split-code').check();
+  await page.locator('#save-button').click();
+  await page.waitForFunction(() => document.querySelector('#save-state').textContent === 'Saved');
+  assert.equal(saved[0].app.messages.split_code_blocks, true);
 });
 
 test('overview reports status errors without claiming the service is stopped or connected', async t => {
