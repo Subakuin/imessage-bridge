@@ -6,7 +6,7 @@
 
 1. 将 `.zip` 和配套 `.sha256` 文件拷贝到目标 Mac，终端运行 `shasum -a 256 -c <压缩包名>.zip.sha256` 校验。
 2. 在 Finder 双击 `.zip`，或运行 `ditto -x -k <压缩包名>.zip .` 完整解压（不要用会丢失符号链接的第三方解压工具）。把文件夹放到长期保留的位置，不要直接在移动盘、只读目录或下载临时目录运行。
-3. 双击 `install.command`，或打开终端进入解压目录运行 `./install.command`：检查环境后进入首次配置向导。按提示填写 AI 方案、接口、模型和密钥，选择 AI 目标群及转发来源/接收群；最后确认才保存。重复运行可保留现有设置。非交互运行只初始化安全模板，不进入向导。
+3. 双击 `install.command`，或打开终端进入解压目录运行 `./install.command`：检查环境后进入首次配置向导。选择 AI 服务后只填写地址、一次模型 ID 和密钥；方案名与显示名自动沿用或生成。是否自动回复、接收哪些群聊和群聊转发按需配置，转发默认回车跳过；最后确认才保存。完整连接再次运行可以直接沿用；空密钥模板会提示补齐。非交互运行只初始化安全模板，不进入向导。
 4. 运行 `./doctor.command` 检查内置 Node、SQLite、依赖及 imsg。
 5. 后续可双击 `首次配置.command` / 运行 `./setup.command` 重新配置，或双击 `启动配置中心.command`（运行 `./config-ui.command`）打开本机网页继续编辑。配置中心会脱离终端后台运行，确认就绪后再打开浏览器。双击 `关闭配置中心.command`（运行 `./stop-config-ui.command`）只关闭页面，不停止 Bridge 后台服务。重复启动会替换当前项目的旧配置中心，不会停止占用端口的其他程序。
 6. 双击 `start.command` 启动常驻 Bridge：首次安装当前用户的 launchd 服务（登录后自动运行），之后复用已运行服务或恢复已关闭服务，关闭终端不影响接收、AI 回复和转发。只确认后台进程稳定，不代表 Messages 或模型 API 已连接；请继续查看网页日志。不会覆盖其他项目已安装的同名 Bridge 服务。
@@ -54,6 +54,8 @@ macOS 可能要求通过 Finder“右键 → 打开”确认脚本。不要关�
 ./setup.command
 ./setup.command --section ai
 ./setup.command --section forwarding
+./setup.command --advanced
+./setup.command --demo
 ./config-ui.command
 ./start.command
 ./foreground.command
@@ -66,6 +68,8 @@ macOS 可能要求通过 Finder“右键 → 打开”确认脚本。不要关�
 手动运行 JS 时使用 `./runtime/node-darwin-arm64/bin/node`（Apple Silicon）或 `./runtime/node-darwin-x64/bin/node`（Intel），不要依赖目标机全局 Node。UI 端口冲突时：`BRIDGE_CONFIG_UI_PORT=4579 ./config-ui.command`。
 
 配置中心后台日志：`~/Library/Logs/imessage-hermes-bridge/config-ui.log`（含本机访问地址和令牌，权限为 `0600`）。`npm run config:ui` 或直接运行 `scripts/config-ui.js` 仍为前台调试，不会自动关窗。
+
+`./setup.command --demo` 使用临时配置和模拟群聊体验首次流程（密钥填 `demo-key`），不访问真实 Messages、AI 或后台服务，退出后清理演示配置。模型只在连接步骤填写一次，保存后网页直接加载同一份；`--advanced` 才询问连接文件标识与显示名。Hermes 的模型 ID 是 Gateway 对外暴露的 ID，默认 `hermes-agent`，不是 Hermes 自身配置的底层模型名称。
 
 ## 完整性
 
