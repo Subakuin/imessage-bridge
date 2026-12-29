@@ -8,6 +8,10 @@
     // Top bar and navigation
     "iMessage Bridge Settings": "iMessage Bridge 设置",
     "Language": "语言",
+    "Appearance": "外观",
+    "Match system": "跟随系统",
+    "Light mode": "白天模式",
+    "Dark mode": "夜间模式",
     "Developer mode": "开发者模式",
     "Show advanced options such as raw IDs, templates and JSON": "显示原始 ID、模板、JSON 等高级选项",
     "No changes": "无修改",
