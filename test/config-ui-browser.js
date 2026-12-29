@@ -27,7 +27,7 @@ function fixture() {
 }
 before(async () => {
   server = http.createServer((request, response) => {
-    const file = { '/': 'index.html', '/app.js': 'app.js', '/i18n.js': 'i18n.js', '/styles.css': 'styles.css', '/prompt-library-core.js': 'prompt-library-core.js' }[new URL(request.url, 'http://localhost').pathname];
+    const file = { '/': 'index.html', '/app.js': 'app.js', '/i18n.js': 'i18n.js', '/theme.js': 'theme.js', '/styles.css': 'styles.css', '/prompt-library-core.js': 'prompt-library-core.js' }[new URL(request.url, 'http://localhost').pathname];
     if (!file) { response.writeHead(404).end(); return; }
     response.setHeader('Content-Type', file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html');
     response.end(fs.readFileSync(path.join(__dirname, '../config-ui', file)));
@@ -707,4 +707,57 @@ test('group trigger rules stack into labelled cards on phones without page-level
   assert.equal(headerHidden, true);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   assert.ok(overflow <= 0, `page should not scroll sideways, overflow=${overflow}`);
+});
+
+test('appearance follows the system until a choice is made, then the choice is remembered without touching edits', async t => {
+  const { page, saved } = await open(t);
+  const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+  const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const pressed = () => page.locator('[data-theme-choice][aria-pressed="true"]').evaluateAll(buttons => buttons.map(button => button.dataset.themeChoice));
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  assert.deepEqual(await pressed(), ['system']);
+  const light = await background();
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  assert.notEqual(await background(), light);
+  await page.locator('[data-forward-field="name"]').fill('unsaved name');
+  await page.locator('[data-theme-choice="light"]').click();
+  assert.equal(await theme(), 'light');
+  assert.equal(await background(), light);
+  assert.deepEqual(await pressed(), ['light']);
+  const midSwitch = await page.evaluate(() => {
+    const colors = () => [...document.querySelectorAll('button, input, select')].map(element => getComputedStyle(element).backgroundColor);
+    document.querySelector('[data-theme-choice="dark"]').click();
+    const first = colors(), running = document.getAnimations().filter(animation => animation.transitionProperty).length;
+    document.querySelector('[data-theme-choice="light"]').click();
+    return { controls: first.length, running };
+  });
+  assert.ok(midSwitch.controls > 0);
+  assert.equal(midSwitch.running, 0);
+  assert.equal(await page.locator('[data-forward-field="name"]').inputValue(), 'unsaved name');
+  assert.equal(await page.locator('#save-state').innerText(), 'Unsaved changes');
+  assert.equal(saved.length, 0);
+  await page.reload();
+  await page.locator('#workspace').waitFor({ state: 'visible' });
+  assert.equal(await theme(), 'light');
+  assert.deepEqual(await pressed(), ['light']);
+  await page.locator('[data-theme-choice="system"]').click();
+  assert.equal(await theme(), 'dark');
+  assert.equal(await page.locator('[data-theme-choice="dark"]').getAttribute('aria-label'), 'Dark mode');
+  await page.locator('[data-lang="zh"]').click();
+  assert.equal(await page.locator('[data-theme-choice="dark"]').getAttribute('aria-label'), '夜间模式');
+});
+
+for (const theme of ['light', 'dark']) test(`every page fits desktop and phone widths in ${theme} mode`, async t => {
+  for (const viewport of [{ width: 1280, height: 900 }, { width: 375, height: 812 }]) {
+    const { page } = await open(t, { viewport });
+    await page.locator('[data-lang="zh"]').click();
+    await page.locator(`[data-theme-choice="${theme}"]`).click();
+    for (const tab of await page.locator('.tab:visible').all()) {
+      await tab.click();
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      assert.ok(overflow <= 0, `${await tab.getAttribute('data-panel')} at ${viewport.width}px overflows by ${overflow}`);
+    }
+  }
 });

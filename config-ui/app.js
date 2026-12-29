@@ -198,7 +198,7 @@ function renderPromptLibrary() {
     const preview = firstLine.length > 140 ? `${firstLine.slice(0, 140)}…` : firstLine;
     return `<article class="library-item">
       <div class="library-item-text"><strong>${escapeHtml(prompt.name)}</strong><p class="hint">${escapeHtml(preview)}</p><small class="overview-meta">${escapeHtml(t('Used by'))} ${uses} ${escapeHtml(uses === 1 ? t('rule') : t('rules'))}</small></div>
-      <div class="button-group"><button class="primary" data-library-apply="${escapeHtml(prompt.id)}">${escapeHtml(t('Apply to…'))}</button><button class="secondary" data-library-edit="${escapeHtml(prompt.id)}">${escapeHtml(t('Edit'))}</button><button class="danger" data-library-delete="${escapeHtml(prompt.id)}">${escapeHtml(t('Delete'))}</button></div>
+      <div class="button-group"><button class="secondary" data-library-apply="${escapeHtml(prompt.id)}">${escapeHtml(t('Apply to…'))}</button><button class="secondary" data-library-edit="${escapeHtml(prompt.id)}">${escapeHtml(t('Edit'))}</button><button class="danger" data-library-delete="${escapeHtml(prompt.id)}">${escapeHtml(t('Delete'))}</button></div>
     </article>`;
   }).join('');
 }
