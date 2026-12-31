@@ -487,6 +487,9 @@ test('prompts show the effective legacy default and dedicated file rules without
   assert.equal(saved.length + savedFiles.length, 0);
 });
 
+const openCheck = page => page.locator('#prompt-check > summary').click();
+const editRule = (page, index = 0) => page.locator(`[data-prompt-edit="${index}"]`).click();
+
 test('changing default source removes hidden overrides, previews the new text and saves explicitly', async t => {
   const config = fixture();
   config.prompt_routes = { default_prompt_file: 'prompts/default.txt', extra: 'keep', routes: [] };
@@ -495,6 +498,8 @@ test('changing default source removes hidden overrides, previews the new text an
   await page.locator('#prompt-default-source').selectOption('text');
   assert.equal(await page.locator('#default-prompt-text').isVisible(), true);
   await page.locator('#default-prompt-text').fill('只用简洁中文回答，保留代码缩进。');
+  assert.equal(await page.locator('#preview-prompt').isVisible(), false);
+  await openCheck(page);
   await page.locator('#preview-prompt').click();
   await page.locator('#prompt-preview-result').waitFor();
   assert.equal(await page.locator('#prompt-preview-title').innerText(), 'Uses the default prompt');
@@ -518,6 +523,8 @@ test('visual prompt rules combine group and sender, support priorities and pause
   ] };
   const { page, saved } = await open(t, { config });
   await page.locator('.tab[data-panel="prompts"]').click();
+  await openCheck(page);
+  await editRule(page);
   const picker = page.locator('[data-picker-key="prompt-0-scope"]');
   await picker.locator('summary').click();
   await picker.locator(`input[value="${chats[1].guid}"]`).check();
@@ -530,6 +537,7 @@ test('visual prompt rules combine group and sender, support priorities and pause
   await page.locator('#preview-prompt').click();
   await page.waitForFunction(() => document.querySelector('#prompt-preview-title').textContent.includes('群聊通用'));
   await page.locator('#prompt-preview-sender').fill('specific@example.test');
+  await page.locator('[data-prompt-menu="1"]').click();
   await page.locator('[data-prompt-move="1"][data-direction="-1"]').click();
   await page.locator('#preview-prompt').click();
   await page.waitForFunction(() => document.querySelector('#prompt-preview-title').textContent === 'Matches rule 1: 群聊通用');
@@ -555,6 +563,7 @@ test('prompt files save separately, guard unsaved edits, and never mark read-onl
   await page.locator('#prompt-file-select').selectOption('engineering.txt');
   assert.equal(await page.locator('#prompt-file-select').inputValue(), 'default.txt');
   assert.equal(await page.locator('#prompt-file-text').inputValue(), 'new file body');
+  await openCheck(page);
   await page.locator('#preview-prompt').click();
   await page.locator('#prompt-preview-result').waitFor();
   assert.equal(await page.locator('#prompt-preview-content').innerText(), 'fixture default file');
@@ -597,6 +606,7 @@ test('prompt raw JSON edits cannot be silently overwritten and apply back to the
   await page.locator('#prompt-json').fill(JSON.stringify({ default_system_prompt: 'from raw', routes: [{ name: '原始规则', is_group_chat: false, system_prompt: 'raw direct', custom: 42 }] }));
   await page.locator('#apply-prompt-json').click();
   assert.equal(await page.locator('#default-prompt-text').inputValue(), 'from raw');
+  await editRule(page);
   assert.equal(await page.locator('[data-prompt-field="scope"]').inputValue(), 'direct');
   await page.locator('#developer-mode').uncheck();
   await page.locator('#save-button').click();
@@ -614,14 +624,17 @@ test('prompt rule fields have equal widths and 44px heights across source and me
   ] };
   const { page, saved, savedFiles, serviceActions } = await open(t, { config });
   await page.locator('.tab[data-panel="prompts"]').click();
-  for (const card of await page.locator('.prompt-rule').all()) {
-    const fields = await card.locator('[data-prompt-field]:not([type="checkbox"]):not([data-prompt-field="system_prompt"]), .prompt-group-field > .group-picker, .prompt-field-inactive').evaluateAll(elements => elements.map(element => ({ width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height, top: element.getBoundingClientRect().top })));
+  for (const [index, card] of (await page.locator('.prompt-rule').all()).entries()) {
+    await editRule(page, index);
+    assert.equal(await page.locator('.prompt-rule-editor').count(), 1, 'opening a rule closes the one before');
+    assert.equal(await card.locator('.group-picker').count(), index < 2 ? 1 : 0, 'direct messages have no group chat field');
+    const fields = await card.locator('[data-prompt-field]:not([type="checkbox"]):not([data-prompt-field="system_prompt"]), .prompt-group-field > .group-picker').evaluateAll(elements => elements.map(element => ({ width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height, top: element.getBoundingClientRect().top })));
     for (const field of fields) {
       assert.ok(Math.abs(field.height - 44) < 1, `field height: ${field.height}`);
       assert.ok(Math.abs(field.width - fields[0].width) < 1, `field width: ${field.width} vs ${fields[0].width}`);
     }
     assert.ok(Math.abs(fields[0].top - fields[1].top) < 1, 'name and scope align');
-    assert.ok(Math.abs(fields[2].top - fields[3].top) < 1, 'sender and group fields align');
+    assert.ok(Math.abs(fields[2].top - fields[3].top) < 1, 'the second pair of fields aligns');
     if (fields.length === 6) assert.ok(Math.abs(fields[4].top - fields[5].top) < 1, 'source and file fields align');
   }
   await page.locator('.prompt-rule').first().screenshot({ path: '/private/tmp/imessage-bridge-prompt-rule-desktop.png', style: '.tabs, .topbar, #toast { visibility: hidden !important; }' });
@@ -634,6 +647,7 @@ test('compact prompt rules stack consistently on mobile without losing sender en
   const { page, saved } = await open(t, { config, viewport: { width: 390, height: 844 } });
   await page.locator('.tab[data-panel="prompts"]').click();
   const card = page.locator('.prompt-rule');
+  await editRule(page);
   const fields = await card.locator('[data-prompt-field]:not([type="checkbox"]):not([data-prompt-field="system_prompt"]), .prompt-group-field > .group-picker').evaluateAll(elements => elements.map(element => ({ width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height })));
   for (const field of fields) { assert.ok(Math.abs(field.height - 44) < 1); assert.ok(Math.abs(field.width - fields[0].width) < 1); }
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -650,6 +664,66 @@ test('compact prompt rules stack consistently on mobile without losing sender en
   await page.waitForFunction(() => document.querySelector('#save-state').textContent === 'Saved');
   assert.deepEqual(saved[0].prompt_routes.routes[0].senders, ['first@example.test', 'second@example.test', 'third@example.test']);
   await card.screenshot({ path: '/private/tmp/imessage-bridge-prompt-rule-mobile.png', style: '.tabs, .topbar, #toast { visibility: hidden !important; }' });
+});
+
+test('prompt rules stay one line each until edited, and unsaved or incomplete rules stay open', async t => {
+  const config = fixture();
+  const direct = (name, sender) => ({ name, is_group_chat: false, senders: [sender], prompt_file: 'prompts/default.txt' });
+  config.prompt_routes = { routes: [direct('One', 'one@example.test'), direct('Two', 'two@example.test'), direct('Three', 'three@example.test')] };
+  const { page, saved } = await open(t, { config });
+  await page.locator('.tab[data-panel="prompts"]').click();
+  const editors = page.locator('.prompt-rule-editor'), rule = index => page.locator(`[data-prompt-rule="${index}"]`);
+  assert.equal(await editors.count(), 0);
+  assert.equal(await rule(0).locator('.prompt-scope-summary').innerText(), 'Direct messages · one@example.test · default.txt');
+
+  await rule(0).locator('.prompt-rule-main').click();
+  await editRule(page, 1);
+  assert.equal(await editors.count(), 1);
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.promptEdit), '1');
+  await rule(1).locator('[data-prompt-field="name"]').fill('Renamed');
+  assert.equal(await rule(1).locator('.prompt-rule-title').innerText(), 'Renamed');
+  assert.equal(await rule(1).locator('.state-badge').innerText(), 'Unsaved');
+  await editRule(page, 2);
+  assert.deepEqual(await page.locator('.prompt-rule:has(.prompt-rule-editor)').evaluateAll(cards => cards.map(card => card.dataset.promptRule)), ['1', '2']);
+
+  // A rule that can't be saved opens again when Save refuses it.
+  await rule(2).locator('[data-prompt-field="source"]').selectOption('text');
+  await editRule(page, 2);
+  assert.match(await rule(2).locator('.prompt-rule-badges').innerText(), /Incomplete/);
+  assert.equal(await rule(2).locator('.prompt-rule-editor').count(), 0);
+  await page.locator('#save-button').click();
+  await rule(2).locator('.prompt-rule-editor').waitFor();
+  assert.equal(saved.length, 0);
+
+  const menu = rule(2).locator('.row-menu');
+  await menu.locator('summary').click();
+  await page.keyboard.press('Escape');
+  assert.equal(await menu.evaluate(element => element.open), false);
+  await menu.locator('summary').click();
+  await menu.locator('[data-prompt-remove]').click();
+  await page.locator('#save-button').click();
+  await page.waitForFunction(() => document.querySelector('#save-state').textContent === 'Saved');
+  assert.deepEqual(saved[0].prompt_routes.routes.map(route => route.name), ['One', 'Renamed']);
+  assert.equal(await editors.count(), 0);
+  assert.equal(await page.locator('.prompt-rule .state-badge').count(), 0);
+});
+
+test('the allowlist shows accounts as tags, adds several at once, and saves one that was typed but not added', async t => {
+  const config = fixture();
+  config.app.messages.allowed_direct_users = ['first@example.test', '+10000000001'];
+  const { page, saved } = await open(t, { config });
+  await page.locator('.tab[data-panel="messages"]').click();
+  const tags = page.locator('#user-list .chip'), box = page.locator('#new-user');
+  assert.deepEqual(await tags.allInnerTexts(), ['first@example.test', '+10000000001']);
+  await box.fill('second@example.test, FIRST@example.test，third@example.test');
+  await box.press('Enter');
+  assert.equal(await tags.count(), 4);
+  assert.equal(await box.inputValue(), '');
+  await page.getByRole('button', { name: 'Remove +10000000001' }).click();
+  await box.fill('fourth@example.test');
+  await page.locator('#save-button').click();
+  await page.waitForFunction(() => document.querySelector('#save-state').textContent === 'Saved');
+  assert.deepEqual(saved[0].app.messages.allowed_direct_users, ['first@example.test', 'second@example.test', 'third@example.test', 'fourth@example.test']);
 });
 
 test('prompt library saves a prompt, applies it to a group chat and a sender, and saves once', async t => {

@@ -17,6 +17,8 @@
       <symbol id="icon-prompts" viewBox="0 0 20 20"><path d="M5 2.5h7l3.5 3.5v11.5H5z"/><path d="M12 2.5v3.5h3.5"/><path d="M7.5 10h5M7.5 13h5"/></symbol>
       <symbol id="icon-advanced" viewBox="0 0 20 20"><path d="m7 6-4 4 4 4"/><path d="m13 6 4 4-4 4"/></symbol>
       <symbol id="icon-logs" viewBox="0 0 20 20"><path d="M3.5 5h13M3.5 10h13M3.5 15h8"/></symbol>
+      <symbol id="icon-more" viewBox="0 0 20 20"><path stroke-width="2.5" d="M4.5 10h.01M10 10h.01M15.5 10h.01"/></symbol>
+      <symbol id="icon-remove" viewBox="0 0 20 20"><path d="m6 6 8 8M14 6l-8 8"/></symbol>
       <symbol id="icon-system" viewBox="0 0 20 20"><rect x="2.5" y="3.5" width="15" height="10" rx="1.5"/><path d="M7 16.5h6"/></symbol>
       <symbol id="icon-light" viewBox="0 0 20 20"><circle cx="10" cy="10" r="3.25"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"/></symbol>
       <symbol id="icon-dark" viewBox="0 0 20 20"><path d="M16.5 11.8A7 7 0 0 1 8.2 3.5a7 7 0 1 0 8.3 8.3z"/></symbol>
@@ -97,8 +99,9 @@
             </div>
           </article>
           <article class="card">
-            <div class="section-heading"><div><h2>Direct message allowlist</h2><p>Phone numbers or emails that may message the AI directly. With “Allow direct messages” on and this list empty, anyone can.</p></div><button class="secondary" id="add-user">Add user</button></div>
-            <div class="table-wrap"><table><thead><tr><th>Account / phone</th><th></th></tr></thead><tbody id="users-body"></tbody></table></div>
+            <div class="section-heading"><div><h2>Direct message allowlist</h2><p>Phone numbers or emails that may message the AI directly. With “Allow direct messages” on and this list empty, anyone can.</p></div></div>
+            <ul id="user-list" class="chip-list"></ul>
+            <div class="inline-add"><input id="new-user" type="text" aria-label="Add user" placeholder="Phone numbers or emails, separated by commas"><button class="secondary" id="add-user">Add</button></div>
           </article>
         </section>
 
@@ -208,16 +211,15 @@
           </article>
           <article class="card">
             <div class="section-heading"><div><h2>Custom rules</h2><p>Checked from top to bottom; the first match replaces the default prompt (they aren’t combined). Within a rule, the group chat, sender and message type must all match.</p></div><button class="secondary" id="add-prompt-rule">Add custom rule</button></div>
-            <div id="prompt-rules" class="forward-routes"></div>
+            <div id="prompt-rules" class="prompt-rules"></div>
           </article>
           <article class="card">
-            <div class="section-heading"><div><h2>Check which prompt someone gets</h2><p>Uses the settings on this page and the saved prompt files. It doesn’t call the model, send messages or save anything.</p></div><button class="secondary" id="preview-prompt">Check match</button></div>
+            <details class="fold" id="prompt-check"><summary>Check which prompt someone gets</summary>
+            <div class="section-heading"><div><p>Uses the settings on this page and the saved prompt files. It doesn’t call the model, send messages or save anything.</p></div><button class="secondary" id="preview-prompt">Check match</button></div>
             <div class="form-grid"><label>Message type<select id="prompt-preview-type"><option value="group">Group chat</option><option value="direct">Direct message</option></select></label><label>Sender<input id="prompt-preview-sender" placeholder="Phone number or email; optional"></label><label id="prompt-preview-chat-wrap" class="span-two">Group chat<select id="prompt-preview-chat"></select></label></div>
             <div id="prompt-preview-result" class="prompt-result" hidden aria-live="polite"><strong id="prompt-preview-title"></strong><p id="prompt-preview-source" class="hint"></p><p id="prompt-preview-warning" class="hint"></p><pre id="prompt-preview-content" class="forward-preview"></pre></div>
-            <p class="hint">This only checks prompt selection, not whether a message triggers the AI. Hermes or the model service may apply its own system settings.</p>
-          </article>
-          <article class="card">
-            <details id="prompt-file-editor"><summary>File contents (view / edit prompt files)</summary><p class="hint">Several rules can share a file. Save the file separately (a running Bridge restarts to apply it); “Save” at the top doesn’t save this text.</p><div class="section-heading"><label>File<select id="prompt-file-select"><option value="">Choose a file in the prompts folder…</option></select></label><button class="secondary" id="save-prompt-file">Save file</button></div><label>Text<textarea id="prompt-file-text" rows="10" spellcheck="false"></textarea></label><p class="hint" id="prompt-file-state">No file selected.</p></details>
+            <p class="hint">This only checks prompt selection, not whether a message triggers the AI. Hermes or the model service may apply its own system settings.</p></details>
+            <details class="fold" id="prompt-file-editor"><summary>File contents (view / edit prompt files)</summary><p class="hint">Several rules can share a file. Save the file separately (a running Bridge restarts to apply it); “Save” at the top doesn’t save this text.</p><div class="section-heading"><label>File<select id="prompt-file-select"><option value="">Choose a file in the prompts folder…</option></select></label><button class="secondary" id="save-prompt-file">Save file</button></div><label>Text<textarea id="prompt-file-text" rows="10" spellcheck="false"></textarea></label><p class="hint" id="prompt-file-state">No file selected.</p></details>
           </article>
           <article class="card" data-developer><div class="section-heading"><div><h2>Raw prompt config</h2><p>For advanced edits only. Apply to update the form above, then click “Save” at the top.</p></div><button class="secondary" id="apply-prompt-json">Apply prompt JSON</button></div><label>Prompt routes JSON<textarea id="prompt-json" class="code" spellcheck="false"></textarea></label></article>
         </section>
