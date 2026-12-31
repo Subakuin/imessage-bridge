@@ -140,35 +140,102 @@ function applyPromptJson() {
   if (['default_prompt_file', 'default_system_prompt'].some(key => config[key] !== undefined && typeof config[key] !== 'string')) throw new Error('Default prompt path and text must be text');
   state.prompt_routes = config;
   defaultPromptMode = null;
-  promptRuleModes = new WeakMap();
+  resetPromptRuleState();
   syncPromptJson();
   renderPrompts();
 }
 
+// Rules show as one line each. Rules in this set also show their fields.
+let expandedPromptRules = new Set();
+let editedPromptRules = new WeakSet();
+
+function promptRuleProblem(route) {
+  if (route.enabled === false) return '';
+  if (!route.senders?.length && !route.chat_guids?.length && typeof route.is_group_chat !== 'boolean') return 'scope';
+  return route.system_prompt?.trim() || route.prompt_file?.trim() ? '' : 'prompt';
+}
+
+function resetPromptRuleState() {
+  promptRuleModes = new WeakMap();
+  editedPromptRules = new WeakSet();
+  expandedPromptRules = new Set((state.prompt_routes?.routes || []).filter(promptRuleProblem));
+}
+
+// Opening a rule closes the others, except those with unsaved edits or something missing.
+function expandPromptRule(route) {
+  for (const other of expandedPromptRules) if (!editedPromptRules.has(other) && !promptRuleProblem(other)) expandedPromptRules.delete(other);
+  expandedPromptRules.add(route);
+}
+
 function promptScopeSummary(route) {
-  const type = typeof route.is_group_chat === 'boolean' ? route.is_group_chat ? 'Group chats' : 'Direct messages' : 'Groups and direct messages';
-  const groups = route.chat_guids?.length ? `Only: ${route.chat_guids.map(guid => groupName(guid)).join(', ')}` : 'Any group chat';
-  const senders = route.senders?.length ? `Senders: ${route.senders.join(', ')}` : 'Any sender';
-  return `${type} · ${groups} · ${senders}`;
+  const parts = [typeof route.is_group_chat === 'boolean' ? route.is_group_chat ? 'Group chats' : 'Direct messages' : 'Groups and direct messages'];
+  const groups = route.chat_guids || [], senders = route.senders || [];
+  if (groups.length) parts.push(groups.length === 1 ? groupName(groups[0]) : `${groups.length} group chats`);
+  else if (route.is_group_chat === true) parts.push('Any group chat');
+  parts.push(!senders.length ? 'Any sender' : senders.length === 1 ? senders[0] : `${senders.length} senders`);
+  if (route.system_prompt?.trim()) parts.push('Written here');
+  else if (route.prompt_file?.trim()) parts.push(route.prompt_file.replace(/^prompts\//, ''));
+  return parts.join(' · ');
+}
+
+function promptRuleOverview(route) {
+  const name = route.name?.trim();
+  return `<strong class="prompt-rule-title"${name ? ' data-no-i18n' : ''}>${escapeHtml(name || 'Unnamed rule')}</strong><span class="prompt-scope-summary">${escapeHtml(promptScopeSummary(route))}</span>`;
+}
+
+function promptRuleBadges(route) {
+  return `${promptRuleProblem(route) ? '<span class="state-badge" data-warning="true">Incomplete</span>' : ''}${editedPromptRules.has(route) ? '<span class="state-badge">Unsaved</span>' : ''}`;
+}
+
+function promptRuleNote(route) {
+  if (route.enabled === false) return 'Paused; skipped when matching.';
+  if (promptRuleProblem(route) === 'scope') return 'Choose a message type, group chat or sender. A rule with no scope can’t be saved.';
+  return route.system_prompt?.trim() && route.prompt_file?.trim() ? 'This older rule has both text and a file; the text is used.' : '';
+}
+
+// Typing updates the rule's line in place, so the field being edited keeps its focus.
+function updatePromptRuleLine(card, route) {
+  card.querySelector('.prompt-rule-main').innerHTML = promptRuleOverview(route);
+  card.querySelector('.prompt-rule-badges').innerHTML = promptRuleBadges(route);
+  const note = card.querySelector('.prompt-rule-note');
+  if (note) note.textContent = promptRuleNote(route);
+}
+
+function renderPromptRuleEditor(route, index) {
+  const source = promptRuleModes.get(route) || promptSourceOf(route);
+  const scope = typeof route.is_group_chat === 'boolean' ? route.is_group_chat ? 'group' : 'direct' : 'any';
+  const field = name => `data-prompt-field="${name}" data-prompt-index="${index}"`;
+  const option = (value, current, label) => `<option value="${value}" ${value === current ? 'selected' : ''}>${label}</option>`;
+  // Groups don't apply to direct messages. A leftover selection still shows, because it stops the rule from matching.
+  const groups = scope !== 'direct' || route.chat_guids?.length
+    ? `<div class="prompt-group-field"><p class="picker-label">Only these group chats (blank = any)</p>${renderGroupPicker('prompt', index, 'scope', route.chat_guids || [])}</div>` : '';
+  return `<div class="prompt-rule-editor" id="prompt-rule-editor-${index}">
+      <div class="form-grid prompt-rule-fields"><label>Rule name<input ${field('name')} value="${escapeHtml(route.name || '')}" placeholder="e.g. Engineering group tech helper"></label>
+      <label>Message type<select ${field('scope')}>${option('any', scope, 'Groups and direct messages')}${option('group', scope, 'Group chats only')}${option('direct', scope, 'Direct messages only')}</select></label>
+      <label>Only these senders (blank = anyone)<input type="text" ${field('senders')} value="${escapeHtml((route.senders || []).join(', '))}" placeholder="Phone numbers or emails, separated by commas"></label>
+      ${groups}
+      <label>Prompt source<select ${field('source')}>${option('text', source, 'Write it here')}${option('file', source, 'Use a prompt file')}</select></label>
+      ${source === 'file' ? `<label>Prompt file<select ${field('prompt_file')}>${promptFileOptions(route.prompt_file || '')}</select></label>` : `<label class="span-two">Full instructions<textarea rows="4" class="prompt-body" ${field('system_prompt')} placeholder="When this rule matches, only this text is used. It isn’t combined with the default prompt.">${escapeHtml(route.system_prompt || '')}</textarea></label>`}</div>
+      <div class="prompt-rule-footer"><p class="hint prompt-rule-note">${promptRuleNote(route)}</p>${source === 'file' ? `<button class="overview-link" data-edit-prompt-file="${escapeHtml(route.prompt_file || '')}">View / edit file <span aria-hidden="true">→</span></button>` : ''}</div>
+    </div>`;
 }
 
 function renderPromptRules() {
   const routes = state.prompt_routes.routes;
+  const focused = document.activeElement?.closest('#prompt-rules') ? document.activeElement.dataset : {};
   $('#prompt-rules').innerHTML = routes.length ? routes.map((route, index) => {
-    const source = promptRuleModes.get(route) || promptSourceOf(route);
-    const scope = typeof route.is_group_chat === 'boolean' ? route.is_group_chat ? 'group' : 'direct' : 'any';
-    const noCondition = scope === 'any' && !route.senders?.length && !route.chat_guids?.length;
-    return `<article class="forward-route prompt-rule" data-prompt-rule="${index}">
-      <div class="prompt-rule-heading"><strong class="prompt-rule-title">Rule ${index + 1}</strong><label class="inline-toggle"><input type="checkbox" data-prompt-field="enabled" data-prompt-index="${index}" ${route.enabled !== false ? 'checked' : ''}>On</label><div class="button-group"><button class="secondary" data-prompt-move="${index}" data-direction="-1" ${index === 0 ? 'disabled' : ''} aria-label="Move rule ${index + 1} up">Move up</button><button class="secondary" data-prompt-move="${index}" data-direction="1" ${index === routes.length - 1 ? 'disabled' : ''} aria-label="Move rule ${index + 1} down">Move down</button><button class="danger" data-prompt-remove="${index}">Delete</button></div></div>
-      <p class="prompt-scope-summary">${escapeHtml(promptScopeSummary(route))}</p>
-      <div class="form-grid prompt-rule-fields"><label>Rule name<input data-prompt-field="name" data-prompt-index="${index}" value="${escapeHtml(route.name || '')}" placeholder="e.g. Engineering group tech helper"></label><label>Message type<select data-prompt-field="scope" data-prompt-index="${index}"><option value="any" ${scope === 'any' ? 'selected' : ''}>Groups and direct messages</option><option value="group" ${scope === 'group' ? 'selected' : ''}>Group chats only</option><option value="direct" ${scope === 'direct' ? 'selected' : ''}>Direct messages only</option></select></label>
-      <label>Only these senders (blank = anyone)<input type="text" data-prompt-field="senders" data-prompt-index="${index}" value="${escapeHtml((route.senders || []).join(', '))}" placeholder="Phone numbers or emails, separated by commas"></label>
-      <div class="prompt-group-field"><p class="picker-label">Only these group chats${scope === 'direct' && !route.chat_guids?.length ? '' : ' (blank = any)'}</p>${scope !== 'direct' || route.chat_guids?.length ? renderGroupPicker('prompt', index, 'scope', route.chat_guids || []) : '<div class="prompt-field-inactive">Not needed for direct messages</div>'}</div>
-      <label>Prompt source<select data-prompt-field="source" data-prompt-index="${index}"><option value="text" ${source === 'text' ? 'selected' : ''}>Write it here</option><option value="file" ${source === 'file' ? 'selected' : ''}>Use a prompt file</option></select></label>
-      ${source === 'file' ? `<label>Prompt file<select data-prompt-field="prompt_file" data-prompt-index="${index}">${promptFileOptions(route.prompt_file || '')}</select></label>` : `<label class="span-two">Full instructions<textarea rows="4" class="prompt-body" data-prompt-field="system_prompt" data-prompt-index="${index}" placeholder="When this rule matches, only this text is used. It isn’t combined with the default prompt.">${escapeHtml(route.system_prompt || '')}</textarea></label>`}</div>
-      <div class="prompt-rule-footer"><p class="hint prompt-rule-note">${route.enabled === false ? 'Paused; skipped when matching.' : noCondition ? 'Choose a message type, group chat or sender. A rule with no scope can’t be saved.' : ''}${route.system_prompt?.trim() && route.prompt_file?.trim() ? ' This older rule has both text and a file; the text is used.' : ''}</p>${source === 'file' ? `<button class="overview-link" data-edit-prompt-file="${escapeHtml(route.prompt_file || '')}">View / edit file <span aria-hidden="true">→</span></button>` : ''}</div>
+    const open = expandedPromptRules.has(route), number = index + 1;
+    return `<article class="prompt-rule" data-prompt-rule="${index}" data-paused="${route.enabled === false}">
+      <div class="prompt-rule-line"><span class="rule-number" aria-hidden="true">${number}</span><label class="inline-toggle"><input type="checkbox" data-prompt-field="enabled" data-prompt-index="${index}" ${route.enabled !== false ? 'checked' : ''} aria-label="Turn on rule ${number}"></label>
+        <div class="prompt-rule-main">${promptRuleOverview(route)}</div><div class="prompt-rule-badges">${promptRuleBadges(route)}</div>
+        <button class="secondary" data-prompt-edit="${index}" aria-expanded="${open}" ${open ? `aria-controls="prompt-rule-editor-${index}"` : ''} aria-label="${open ? 'Close' : 'Edit'} rule ${number}">${open ? 'Close' : 'Edit'}</button>
+        <details class="row-menu"><summary data-prompt-menu="${index}" aria-label="More actions for rule ${number}"><svg class="icon" aria-hidden="true"><use href="#icon-more"></use></svg></summary><div class="row-menu-items"><button data-prompt-move="${index}" data-direction="-1" ${index === 0 ? 'disabled' : ''} aria-label="Move rule ${number} up">Move up</button><button data-prompt-move="${index}" data-direction="1" ${index === routes.length - 1 ? 'disabled' : ''} aria-label="Move rule ${number} down">Move down</button><button class="row-menu-danger" data-prompt-remove="${index}" aria-label="Delete rule ${number}">Delete</button></div></details></div>
+      ${open ? renderPromptRuleEditor(route, index) : ''}
     </article>`;
   }).join('') : '<div class="forward-empty"><h3>All conversations use the default prompt</h3><p>Add a custom rule when some group chats or senders need different instructions.</p></div>';
+  // Redrawing removes the focused control, so hand focus to its replacement.
+  if (focused.promptField) $(`#prompt-rules [data-prompt-field="${focused.promptField}"][data-prompt-index="${focused.promptIndex}"]`)?.focus();
+  else if (focused.promptEdit !== undefined) $(`[data-prompt-edit="${focused.promptEdit}"]`)?.focus();
 }
 
 function renderPromptPreviewChats() {
@@ -286,7 +353,7 @@ function runLibraryApply() {
   try {
     const result = promptLibrary.applyPrompt(state.prompt_routes, prompt, [...groupTargets, ...senderTargets]);
     state.prompt_routes = result.config;
-    promptRuleModes = new WeakMap();
+    resetPromptRuleState();
     libraryApplyId = null;
     $('#library-apply').hidden = true;
     syncPromptJson();
@@ -318,9 +385,12 @@ function validatePromptSelections() {
   if ($('#prompt-default-source').value === 'text' && !config.default_system_prompt?.trim()) throw new Error('Enter a default prompt, or switch to “Use Bridge default”');
   if ($('#prompt-default-source').value === 'file' && !config.default_prompt_file?.trim()) throw new Error('Choose a default prompt file');
   for (const [index, route] of config.routes.entries()) {
-    if (route.enabled === false) continue;
-    if (!route.senders?.length && !route.chat_guids?.length && typeof route.is_group_chat !== 'boolean') throw new Error(`Prompt rule ${index + 1} has no scope`);
-    if (!route.system_prompt?.trim() && !route.prompt_file?.trim()) throw new Error(`Prompt rule ${index + 1} has no text or file`);
+    const problem = promptRuleProblem(route);
+    if (!problem) continue;
+    expandPromptRule(route);
+    renderPromptRules();
+    $(`[data-prompt-rule="${index}"]`).scrollIntoView({ block: 'nearest' });
+    throw new Error(problem === 'scope' ? `Prompt rule ${index + 1} has no scope` : `Prompt rule ${index + 1} has no text or file`);
   }
 }
 
@@ -631,9 +701,22 @@ function renderTimezones(selected) {
 
 function renderUsers() {
   const users = state.app.messages.allowed_direct_users || [];
-  $("#users-body").innerHTML = users.length
-    ? users.map((user, index) => `<tr><td><input data-user="${index}" value="${escapeHtml(user)}"></td><td><button class="danger" data-remove-user="${index}">Delete</button></td></tr>`).join("")
-    : '<tr><td colspan="2" class="empty">No specific users added</td></tr>';
+  $('#user-list').innerHTML = users.length
+    ? users.map((user, index) => {
+      const name = String(user ?? '').trim();
+      return `<li class="chip"><span${name ? ' data-no-i18n' : ''}>${escapeHtml(name || 'Blank entry')}</span><button data-remove-user="${index}" aria-label="${escapeHtml(name ? `Remove ${name}` : 'Remove blank entry')}"><svg class="icon" aria-hidden="true"><use href="#icon-remove"></use></svg></button></li>`;
+    }).join('')
+    : '<li class="chip-empty">No specific users added</li>';
+}
+
+// Adds what is typed in the allowlist box. Save calls this too, so an entry isn't lost if “Add” wasn't clicked.
+function addTypedUsers() {
+  const input = $('#new-user'), typed = splitList(input.value);
+  input.value = '';
+  if (!typed.length) return;
+  const users = state.app.messages.allowed_direct_users;
+  for (const user of typed) if (!users.some(saved => String(saved).trim().toLowerCase() === user.toLowerCase())) users.push(user);
+  renderUsers(); setDirty();
 }
 
 const routeDefaults = {
@@ -741,7 +824,7 @@ function populateForms() {
   renderProfileOptions();
   $('#system-prompt').value = state.app.model?.system_prompt || '';
   defaultPromptMode = null;
-  promptRuleModes = new WeakMap();
+  resetPromptRuleState();
   promptJsonDirty = false;
   $('#prompt-json').value = JSON.stringify(state.prompt_routes || { routes: [] }, null, 2);
   renderPrompts();
@@ -841,6 +924,7 @@ function collectForms() {
 function activatePanel(name) {
   if (name === 'advanced' && !developerMode) return;
   if (name === 'advanced') {
+    addTypedUsers();
     collectForms();
     $('#app-json').value = JSON.stringify(state.app, null, 2);
     $('#provider-json').value = JSON.stringify(state.provider, null, 2);
@@ -877,7 +961,7 @@ function bindEvents() {
   $$(".tab").forEach((tab) => tab.addEventListener("click", () => activatePanel(tab.dataset.panel)));
   $('#workspace').addEventListener('click', event => { const button = event.target.closest('[data-go]'); if (button) activatePanel(button.dataset.go); });
   $('#workspace').addEventListener('paste', event => {
-    if (event.target.dataset.promptField !== 'senders') return;
+    if (event.target.dataset.promptField !== 'senders' && event.target.id !== 'new-user') return;
     const text = event.clipboardData?.getData('text/plain');
     if (!text || !/[\r\n]/.test(text)) return;
     event.preventDefault();
@@ -899,7 +983,8 @@ function bindEvents() {
       route[field] = field === 'senders' ? splitList(input.value) : input.type === 'checkbox' ? input.checked : input.value;
       if (field === 'system_prompt') { promptRuleModes.set(route, 'text'); delete route.prompt_file; }
       if (field === 'prompt_file') input.closest('.prompt-rule').querySelector('[data-edit-prompt-file]').dataset.editPromptFile = input.value;
-      input.closest('.prompt-rule').querySelector('.prompt-scope-summary').textContent = promptScopeSummary(route);
+      editedPromptRules.add(route);
+      updatePromptRuleLine(input.closest('.prompt-rule'), route);
       syncPromptJson(); setDirty(); return;
     }
     if (event.target.matches("#app-json, #provider-json, #prompt-json")) { setDirty(); return; }
@@ -950,9 +1035,14 @@ function bindEvents() {
         if (target.value === 'file') { delete route.system_prompt; route.prompt_file ||= ''; }
         else { delete route.prompt_file; route.system_prompt ||= ''; }
       }
+      editedPromptRules.add(route);
       syncPromptJson(); renderPromptRules(); setDirty(); return;
     }
-    if (target.dataset.promptField === 'enabled') renderPromptRules();
+    if (target.dataset.promptField === 'enabled') {
+      const route = state.prompt_routes.routes[Number(target.dataset.promptIndex)];
+      if (promptRuleProblem(route)) expandPromptRule(route);
+      renderPromptRules();
+    }
     if (target.dataset.groupKind) {
       const side = target.dataset.groupSide;
       const forward = target.dataset.groupKind === 'forward';
@@ -964,7 +1054,7 @@ function bindEvents() {
       if (target.checked) values.push(target.value);
       route[field] = values;
       if (forward) { delete route[`${side}_chat_guid`]; renderForwarding(); }
-      else { const pickerKey = target.closest('details').dataset.pickerKey; if (prompt) { syncPromptJson(); renderPromptRules(); } else renderTriggers(); const picker = $$('[data-picker-key]').find(el => el.dataset.pickerKey === pickerKey); if (picker) picker.open = true; }
+      else { const pickerKey = target.closest('details').dataset.pickerKey; if (prompt) { editedPromptRules.add(route); syncPromptJson(); renderPromptRules(); } else renderTriggers(); const picker = $$('[data-picker-key]').find(el => el.dataset.pickerKey === pickerKey); if (picker) picker.open = true; }
       $$('[data-group-kind]').find(input => input.dataset.groupKind === target.dataset.groupKind && input.dataset.index === target.dataset.index && input.dataset.groupSide === side && input.value === target.value)?.focus();
       setDirty(); return;
     }
@@ -977,7 +1067,6 @@ function bindEvents() {
       renderTargetGroups(); setDirty();
     }
     if (target.id === 'target-all') { collectForms(); renderTargetGroups(); setDirty(); }
-    if (target.dataset.user !== undefined) state.app.messages.allowed_direct_users[Number(target.dataset.user)] = target.value;
     if (target.dataset.triggerField) {
       const route = state.app.messages.trigger.routes[index];
       if (target.dataset.triggerField === "chat_guid") route.chat_guids = splitList(target.value);
@@ -994,21 +1083,34 @@ function bindEvents() {
       if (['source', 'target', 'enabled', 'include_own_messages'].includes(target.dataset.forwardField)) renderForwarding();
       else renderForwardPreview();
     }
-    if (target.dataset.user !== undefined || target.dataset.triggerField || target.dataset.forwardField) setDirty();
+    if (target.dataset.triggerField || target.dataset.forwardField) setDirty();
   });
   $("#workspace").addEventListener("click", (event) => {
-    const button = event.target.closest("button");
+    const line = event.target.closest('.prompt-rule-main');
+    const button = line ? line.closest('.prompt-rule').querySelector('[data-prompt-edit]') : event.target.closest("button");
     if (!button) return;
+    if (button.dataset.promptEdit !== undefined) {
+      const route = state.prompt_routes.routes[Number(button.dataset.promptEdit)];
+      if (expandedPromptRules.has(route)) expandedPromptRules.delete(route); else expandPromptRule(route);
+      renderPromptRules();
+    }
     if (button.dataset.editPromptFile !== undefined) loadPromptEditor(button.dataset.editPromptFile);
-    if (button.dataset.promptRemove !== undefined) { state.prompt_routes.routes.splice(Number(button.dataset.promptRemove), 1); syncPromptJson(); renderPromptRules(); setDirty(); }
+    if (button.dataset.promptRemove !== undefined) {
+      const index = Number(button.dataset.promptRemove), routes = state.prompt_routes.routes;
+      expandedPromptRules.delete(routes.splice(index, 1)[0]);
+      syncPromptJson(); renderPromptRules(); setDirty();
+      ($(`[data-prompt-edit="${Math.min(index, routes.length - 1)}"]`) || $('#add-prompt-rule')).focus();
+    }
     if (button.dataset.promptMove !== undefined) {
       const index = Number(button.dataset.promptMove), to = index + Number(button.dataset.direction), routes = state.prompt_routes.routes;
-      if (to >= 0 && to < routes.length) { [routes[index], routes[to]] = [routes[to], routes[index]]; syncPromptJson(); renderPromptRules(); setDirty(); }
+      if (to >= 0 && to < routes.length) { [routes[index], routes[to]] = [routes[to], routes[index]]; syncPromptJson(); renderPromptRules(); setDirty(); $(`[data-prompt-menu="${to}"]`).focus(); }
     }
     if (button.dataset.copyGuid) navigator.clipboard.writeText(button.dataset.copyGuid).then(() => notify('GUID copied')).catch(() => notify('Select and copy the GUID manually', true));
     if (button.dataset.removeUser !== undefined) {
-      state.app.messages.allowed_direct_users.splice(Number(button.dataset.removeUser), 1);
+      const index = Number(button.dataset.removeUser), users = state.app.messages.allowed_direct_users;
+      users.splice(index, 1);
       renderUsers(); setDirty();
+      ($(`[data-remove-user="${Math.min(index, users.length - 1)}"]`) || $('#new-user')).focus();
     }
     if (button.dataset.removeTrigger !== undefined) {
       state.app.messages.trigger.routes.splice(Number(button.dataset.removeTrigger), 1);
@@ -1044,12 +1146,23 @@ function bindEvents() {
       renderTriggers(); setDirty(); notify("Group trigger rule added");
     }
   });
-  $("#add-user").addEventListener("click", () => {
-    state.app.messages.allowed_direct_users.push(""); renderUsers(); setDirty();
+  $('#add-user').addEventListener('click', () => { addTypedUsers(); $('#new-user').focus(); });
+  $('#new-user').addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); addTypedUsers(); }
+  });
+  document.addEventListener('click', event => {
+    for (const menu of $$('.row-menu[open]')) if (!menu.contains(event.target)) menu.open = false;
+  });
+  document.addEventListener('keydown', event => {
+    const menu = event.key === 'Escape' && $('.row-menu[open]');
+    if (menu) { menu.open = false; menu.querySelector('summary').focus(); }
   });
   $('#add-prompt-rule').addEventListener('click', () => {
     state.prompt_routes.routes.push({ name: t(`Custom rule ${state.prompt_routes.routes.length + 1}`), enabled: true, is_group_chat: true, chat_guids: [], senders: [], system_prompt: '' });
+    const index = state.prompt_routes.routes.length - 1, route = state.prompt_routes.routes[index];
+    editedPromptRules.add(route); expandPromptRule(route);
     syncPromptJson(); renderPromptRules(); setDirty();
+    $(`[data-prompt-field="name"][data-prompt-index="${index}"]`).focus();
   });
   $('#new-library-prompt').addEventListener('click', () => openLibraryForm());
   $('#library-form').addEventListener('submit', saveLibraryPrompt);
@@ -1128,6 +1241,7 @@ function bindEvents() {
     const button = $("#save-button");
     button.disabled = true; button.textContent = "Saving…";
     try {
+      addTypedUsers();
       collectForms();
       if (promptJsonDirty) applyPromptJson();
       if ($('.tab.active').dataset.panel === 'advanced') {
